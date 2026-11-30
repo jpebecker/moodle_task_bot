@@ -1,5 +1,5 @@
 import web_functions as functions
-import sys, os
+import bisect
 import csv
 import logging
 import threading
@@ -8,11 +8,9 @@ from tkinter import ttk, filedialog
 from pathlib import Path
 from datetime import datetime
 from tkinter import messagebox
+import keyring
 from selenium import webdriver
-from cryptography.fernet import Fernet
 from selenium.webdriver.chrome.options import Options
-from selenium.webdriver.chrome.service import Service
-from webdriver_manager.chrome import ChromeDriverManager
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Dark title bar — Windows 10 (build 19041+) and Windows 11
@@ -81,31 +79,15 @@ T = {
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Credentials storage
+# Credentials storage — OS keychain (Windows Credential Manager on Windows)
 # ─────────────────────────────────────────────────────────────────────────────
-CREDENTIALS_DIR  = Path.home() / "Documents" / "Moodle_Credentials"
-CREDENTIALS_FILE = CREDENTIALS_DIR / "credentials.txt"
-KEY_FILE         = CREDENTIALS_DIR / "key.key"
-CREDENTIALS_DIR.mkdir(parents=True, exist_ok=True)
+KEYRING_SERVICE = "MoodleBot"
+KEYRING_ENTRY   = "login"        # Stored value: "<user>\n<password>"
+LEGACY_CRED_DIR = Path.home() / "Documents" / "Moodle_Credentials"
 
-
-def get_or_create_key() -> Fernet:
-    """
-    Load the existing Fernet encryption key from disk, or generate and
-    persist a new one if none is found.  Isolating this logic prevents the
-    key from living as a module-level side-effect and makes it testable.
-    """
-    if KEY_FILE.exists():
-        with open(KEY_FILE, "rb") as f:
-            key = f.read()
-    else:
-        key = Fernet.generate_key()
-        with open(KEY_FILE, "wb") as f:
-            f.write(key)
-    return Fernet(key)
-
-
-fernet = get_or_create_key()
+# Deadlines keep their time; this is the only display/export format.
+DATE_FMT = "%d/%m/%Y %H:%M"
+ICON_PATH = Path(__file__).parent / "assets" / "iconeApp.ico"  # Also valid inside a PyInstaller bundle
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -294,15 +276,13 @@ class App(tk.Tk):
         self.status_bar           = None   # Inline status label on the login screen
         self.progress_bar         = None
         self.counter_label        = None
-        self._total_subjects      = 0
-        self._done_subjects       = 0
 
-        icon_path = get_icon_path("assets/iconeApp.ico")
         try:
-            self.iconbitmap(icon_path)
+            self.iconbitmap(ICON_PATH)
         except Exception:
             pass  # Missing icon does not prevent the application from starting
 
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.create_main_ui()
         self.after(10, lambda: set_dark_titlebar(self))
 
@@ -414,11 +394,31 @@ class App(tk.Tk):
                 self.status_bar.config(text=msg, fg=color or T["text_dim"])
         self.after(0, _do)
 
+    def _quit_browser(self):
+        """Close the shared Chrome instance, if any.  Safe to call twice."""
+        browser, self.main_browser = self.main_browser, None
+        if browser:
+            try:
+                browser.quit()
+            except Exception:
+                pass  # Chrome may already be gone (crashed or closed by the user)
+
+    def _abort(self, msg: str):
+        """Close the browser and return to the login screen showing *msg*.  Any thread."""
+        self._quit_browser()
+        self.after(0, self.create_main_ui)
+        self._set_status(msg, T["danger"])  # Queued after create_main_ui, so it hits the new label
+
+    def _on_close(self):
+        """Window close: never leave a headless Chrome running in the background."""
+        self._quit_browser()
+        self.destroy()
+
     # ── Login logic ───────────────────────────────────────────────────────────
     def check_login(self):
         """
-        Validate the form, optionally persist credentials, then launch the
-        login background thread.  Shows inline status feedback on errors.
+        Validate the form, then launch the login background thread.
+        Shows inline status feedback on errors.
         """
         user     = self.user_entry.get().strip()
         password = self.pass_entry.get().strip()
@@ -431,22 +431,10 @@ class App(tk.Tk):
         self.user_entry.config(state="disabled")
         self.pass_entry.config(state="disabled")
         self._set_status("Conectando...", T["accent"])
+        save = self.save_credentials_var.get()  # Read now: the checkbox is destroyed with the login screen
+        threading.Thread(target=self.run_login, args=(user, password, save), daemon=True).start()
 
-        if self.save_credentials_var.get():
-            try:
-                encrypted_password = fernet.encrypt(password.encode())
-                cred_is_new = not CREDENTIALS_FILE.exists()
-                with open(CREDENTIALS_FILE, "w") as f:
-                    f.write(user + "\n")
-                    f.write(encrypted_password.decode())
-                if cred_is_new:
-                    self._set_status("✔  Credenciais salvas.", T["success"])
-            except Exception as e:
-                self._set_status(f"Erro ao salvar credenciais: {e}", T["danger"])
-
-        threading.Thread(target=self.run_login, args=(user, password), daemon=True).start()
-
-    def run_login(self, user: str, password: str):
+    def run_login(self, user: str, password: str, save: bool):
         """
         Background thread: initialise the browser, authenticate with Moodle,
         and route the result to the appropriate UI handler.
@@ -454,33 +442,34 @@ class App(tk.Tk):
         Args:
             user:     Plain-text username.
             password: Plain-text password.
+            save:     Store the credentials in the OS keychain once Moodle accepts them.
         """
         self.after(0, self.show_logged_screen)
-        self.main_browser = create_browser(self.show_browser_var.get())
-        result = functions.login_moodle(
-            active_browser=self.main_browser, user=user, secret=password
-        )
+        try:
+            self.main_browser = create_browser(self.show_browser_var.get())
+            result = functions.login_moodle(
+                active_browser=self.main_browser, user=user, secret=password
+            )
+        except Exception:
+            logger.exception("Falha ao iniciar o navegador ou conectar ao Moodle.")
+            self._abort("✖  Falha ao conectar ao Moodle. Verifique o Chrome e a internet.")
+            return
 
-        if result["status"] == "success":
-            subjects_list = result["data"]
-            logger.info("Disciplinas coletadas: %s", subjects_list)
-            self._total_subjects = len(subjects_list)
-            self._done_subjects  = 0
-            self.after(0, lambda: self._init_progress(self._total_subjects))
-            threading.Thread(target=self.loop_subject, args=(subjects_list,), daemon=True).start()
+        if result["status"] == "error":
+            logger.warning("Falha no login.")
+            self._abort("✖  Credenciais inválidas.")
+            return
 
-        elif result["status"] == "multiple_ids":
-            users_ids, links_ids = [], []
-            for entry in result["data"]:
-                users_ids.append(entry[0])
-                links_ids.append(entry[1])
-            self.after(0, lambda: self.show_curriculum_opt(users_ids, links_ids))
+        if save:  # Only after Moodle accepted them, so a typo never overwrites a good login
+            try:
+                keyring.set_password(KEYRING_SERVICE, KEYRING_ENTRY, f"{user}\n{password}")
+            except Exception:
+                logger.exception("Erro ao salvar credenciais.")
 
+        if result["status"] == "multiple_ids":
+            self.after(0, lambda: self.show_curriculum_opt(result["data"]))
         else:
-            logger.warning("Falha no login: %s", result["status"])
-            self._set_status("✖  Credenciais inválidas.", T["danger"])
-            self.after(500, self.create_main_ui)
-            self.after(600, self.main_browser.quit)
+            self.loop_subject(result["data"])
 
     # ── Results screen ────────────────────────────────────────────────────────
     def show_logged_screen(self):
@@ -561,7 +550,7 @@ class App(tk.Tk):
         col_cfg = {
             "Disciplina": (220, tk.W),
             "Tarefa":     (340, tk.W),
-            "Prazo":      (100, tk.CENTER),
+            "Prazo":      (130, tk.CENTER),
             "Status":     (200, tk.CENTER),
         }
         for col, (w, anchor) in col_cfg.items():
@@ -665,23 +654,22 @@ class App(tk.Tk):
             with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 writer = csv.DictWriter(f, fieldnames=["Disciplina", "Tarefa", "Prazo", "Status"])
                 writer.writeheader()
-                writer.writerows(
-                    sorted(self.all_activities,
-                           key=lambda x: datetime.strptime(x["Prazo"], "%d/%m/%Y"))
+                writer.writerows(  # all_activities is already sorted by due date
+                    {**a, "Prazo": a["Prazo"].strftime(DATE_FMT)} for a in self.all_activities
                 )
             messagebox.showinfo("Exportado", f"Arquivo salvo em:\n{path}")
         except Exception as e:
             messagebox.showerror("Erro", f"Não foi possível salvar: {e}")
 
     # ── Multiple curriculum selection ─────────────────────────────────────────
-    def show_curriculum_opt(self, user_ids: list, links: list):
+    def show_curriculum_opt(self, curriculum_numbers: list):
         """
         Display a modal Toplevel window listing all available curriculum
         numbers so the user can choose which Moodle account to access.
 
         Args:
-            user_ids: List of curriculum ID strings.
-            links:    Corresponding list of Moodle URLs for each ID.
+            curriculum_numbers: List of ``(id, url)`` tuples from
+                                :func:`web_functions.login_moodle`.
         """
         window = tk.Toplevel(self)
         window.title("Selecione a matrícula")
@@ -690,11 +678,16 @@ class App(tk.Tk):
         window.grab_set()
         window.after(10, lambda: set_dark_titlebar(window))
 
+        def _cancel():
+            window.destroy()
+            self._abort("Seleção de matrícula cancelada.")
+        window.protocol("WM_DELETE_WINDOW", _cancel)
+
         tk.Label(window, text="Selecione a matrícula",
                  font=T["font_title"], bg=T["bg"], fg=T["accent"]).pack(pady=(20, 4), padx=30)
         tk.Label(window, text="Você possui mais de um vínculo ativo.",
                  font=T["font_subtitle"], bg=T["bg"], fg=T["text_dim"]).pack(pady=(0, 16), padx=30)
-        for uid, link in zip(user_ids, links):
+        for uid, link in curriculum_numbers:
             _styled_button(window, uid,
                            command=lambda l=link: self.select_identity(l, window),
                            primary=False).pack(fill=tk.X, padx=30, pady=4)
@@ -724,111 +717,84 @@ class App(tk.Tk):
             functions.select_curriculum_number(
                 active_browser=self.main_browser, user_id_page=user_page)
             subjects = functions.get_subjects(self.main_browser)
-            self._total_subjects = len(subjects)
-            self._done_subjects  = 0
-            self.after(0, lambda: self._init_progress(self._total_subjects))
-            threading.Thread(target=self.loop_subject, args=(subjects,), daemon=True).start()
-        except Exception as e:
-            self.after(0, lambda: messagebox.showerror("Erro", f"Erro ao selecionar identidade: {e}"))
-            self.after(0, self.create_main_ui)
+        except Exception:
+            logger.exception("Erro ao selecionar matrícula.")
+            self._abort("✖  Erro ao selecionar a matrícula.")
+            return
+        self.loop_subject(subjects)
 
     # ── Scraping loop ─────────────────────────────────────────────────────────
-    def loop_subject(self, subjects_list: list):
+    def loop_subject(self, subjects_list: list | None):
         """
         Background thread: iterate over all subjects, collect activities,
         retrieve submission statuses, and post each result to the UI thread.
+        Always closes the browser and finishes the UI, even after an error.
 
         Args:
             subjects_list: List of ``(name, url)`` tuples returned by
-                           :func:`web_functions.get_subjects`.
+                           :func:`web_functions.get_subjects`, or ``None``
+                           if the subject list failed to load.
         """
-        total = len(subjects_list)
-        for idx, subject in enumerate(subjects_list, start=1):
-            subject_name = subject[0]
-            subject_url  = subject[1]
-            logger.info("Percorrendo: %s", subject_name)
-            self.after(0, lambda n=subject_name, i=idx: self._step_progress(i, total, n))
+        if subjects_list is None:
+            self._abort("✖  Não foi possível carregar as disciplinas.")
+            return
 
-            subject_activities = functions.get_activities(
-                active_browser=self.main_browser, subject_url=subject_url
-            )
-            if subject_activities is not None:
+        logger.info("Disciplinas coletadas: %s", subjects_list)
+        total = len(subjects_list)
+        self.after(0, lambda: self._init_progress(total))
+        failed = False
+        try:
+            for idx, (subject_name, subject_url) in enumerate(subjects_list, start=1):
+                logger.info("Percorrendo: %s", subject_name)
+                self.after(0, lambda n=subject_name, i=idx: self._step_progress(i, total, n))
+
+                subject_activities = functions.get_activities(
+                    active_browser=self.main_browser, subject_url=subject_url
+                )
+                if subject_activities is None:
+                    logger.warning("%s: nenhum bloco encontrado.", subject_name)
+                    continue
                 selected = functions.loop_activities(
                     activities_list=subject_activities, all_time=self.all_time_var.get()
                 )
-                for activity in selected:
-                    activity_status = functions.get_activities_status(
-                        active_browser=self.main_browser, activity_url=activity[1]
-                    )
+                for name, url, due in selected:
                     task = {
                         "Disciplina": subject_name,
-                        "Tarefa":     activity[0],
-                        "Prazo":      activity[2].strftime("%d/%m/%Y"),
-                        "Status":     activity_status,
+                        "Tarefa":     name,
+                        "Prazo":      due,
+                        "Status":     functions.get_activities_status(
+                            active_browser=self.main_browser, activity_url=url),
                     }
                     self.after(0, lambda t=task: self.update_results(t))
-            else:
-                logger.warning("%s: nenhum bloco encontrado.", subject_name)
-
-        self.after(0, self.has_ended_ui)
+        except Exception:
+            logger.exception("Varredura interrompida.")
+            failed = True
+        finally:
+            self._quit_browser()
+            self.after(0, lambda: self.has_ended_ui(failed))
 
     def update_results(self, activity: dict):
         """
-        Append a newly collected activity to the internal list and insert
-        it into the Treeview in date-sorted order.
+        Insert a newly collected activity into the internal list and the
+        Treeview, both kept sorted by due date (ties keep arrival order).
 
         Args:
-            activity: Dict with keys ``Disciplina``, ``Tarefa``, ``Prazo``,
-                      and ``Status``.
+            activity: Dict with keys ``Disciplina``, ``Tarefa``, ``Prazo``
+                      (a datetime) and ``Status``.
         """
         logger.info("Nova atividade: %s | %s", activity["Disciplina"], activity["Tarefa"])
-        self.all_activities.append(activity)
-        self._insert_sorted(activity)
+        i = bisect.bisect_right(self.all_activities, activity["Prazo"], key=lambda a: a["Prazo"])
+        self.all_activities.insert(i, activity)
+        self.table.insert(
+            "", i,
+            values=(activity["Disciplina"], activity["Tarefa"],
+                    activity["Prazo"].strftime(DATE_FMT), activity["Status"]),
+            tags=(self._resolve_tag(activity["Status"], activity["Prazo"]),),
+        )
         self._update_counter()
 
-    def _insert_sorted(self, activity: dict):
-        """
-        Insert a single activity row into the Treeview at the correct
-        chronological position without rebuilding the entire table.
-
-        Args:
-            activity: Dict with keys ``Disciplina``, ``Tarefa``, ``Prazo``,
-                      and ``Status``.
-        """
-        new_date = datetime.strptime(activity["Prazo"], "%d/%m/%Y")
-        tag = self._resolve_tag(activity["Status"], new_date)
-        rows = self.table.get_children()
-        insert_index = len(rows)
-        for i, row_id in enumerate(rows):
-            row_date = datetime.strptime(self.table.set(row_id, "Prazo"), "%d/%m/%Y")
-            if new_date < row_date:
-                insert_index = i
-                break
-        self.table.insert(
-            "", insert_index,
-            values=(activity["Disciplina"], activity["Tarefa"],
-                    activity["Prazo"], activity["Status"]),
-            tags=(tag,),
-        )
-
-    def update_table(self):
-        """
-        Rebuild the Treeview from scratch using ``self.all_activities``,
-        sorted by due date.  Called once at the end of a scraping session
-        to guarantee a consistent final sort order.
-        """
-        for item in self.table.get_children():
-            self.table.delete(item)
-        for a in sorted(self.all_activities,
-                        key=lambda x: datetime.strptime(x["Prazo"], "%d/%m/%Y")):
-            prazo = datetime.strptime(a["Prazo"], "%d/%m/%Y")
-            self.table.insert(
-                "", "end",
-                values=(a["Disciplina"], a["Tarefa"], a["Prazo"], a["Status"]),
-                tags=(self._resolve_tag(a["Status"], prazo),),
-            )
-
-    def _resolve_tag(self, status: str, prazo: datetime) -> str:
+    @staticmethod
+    def _resolve_tag(status: str, prazo: datetime) -> str:
         """
         Map a submission status string and due date to a Treeview colour tag.
 
@@ -848,17 +814,22 @@ class App(tk.Tk):
             return "enviado"
         return "atrasado"
 
-    def has_ended_ui(self):
+    def has_ended_ui(self, failed: bool = False):
         """
         Update the UI to reflect that scraping has completed: set the title,
         update status labels, fill the progress bar, and enable CSV export.
+
+        Args:
+            failed: True when the scan stopped early; partial results stay visible.
         """
-        self.title("Moodle Activity Bot — Concluído")
-        self.main_browser.quit()
-        self.update_table()
+        self.title("Moodle Activity Bot — " + ("Interrompido" if failed else "Concluído"))
 
         if self.main_title:
-            self.main_title.config(text="✅  Varredura concluída!", fg=T["success"])
+            if failed:
+                self.main_title.config(text="⚠  Varredura interrompida — resultados parciais",
+                                       fg=T["warning"])
+            else:
+                self.main_title.config(text="✅  Varredura concluída!", fg=T["success"])
         if self.description:
             n = len(self.all_activities)
             self.description.config(
@@ -907,12 +878,18 @@ class App(tk.Tk):
         Populate the login form with saved credentials, if available.
         Also renders the "clear credentials" button when a saved file is found.
         """
+        # One-time cleanup: v2 kept the Fernet key next to the encrypted password in Documents.
+        for name in ("credentials.txt", "key.key"):
+            (LEGACY_CRED_DIR / name).unlink(missing_ok=True)
         try:
-            if CREDENTIALS_FILE.exists():
-                with open(CREDENTIALS_FILE, "r") as f:
-                    user = f.readline().strip()
-                    enc  = f.readline().strip().encode()
-                    pwd  = fernet.decrypt(enc).decode()
+            LEGACY_CRED_DIR.rmdir()
+        except OSError:
+            pass  # Missing, or holds files we did not create
+
+        try:
+            saved = keyring.get_password(KEYRING_SERVICE, KEYRING_ENTRY)
+            if saved:
+                user, pwd = saved.split("\n", 1)
                 self.user_entry.insert(0, user)
                 self.pass_entry.insert(0, pwd)
                 self.save_credentials_var.set(True)
@@ -928,14 +905,11 @@ class App(tk.Tk):
 
     def clear_credentials(self):
         """
-        Delete the saved credentials and encryption key from disk, then
-        reset the form and inline status message.
+        Delete the saved credentials from the OS keychain, then reset the
+        form and inline status message.
         """
         try:
-            if CREDENTIALS_FILE.exists():
-                CREDENTIALS_FILE.unlink()
-            if KEY_FILE.exists():
-                KEY_FILE.unlink()
+            keyring.delete_password(KEYRING_SERVICE, KEYRING_ENTRY)
             self.user_entry.delete(0, tk.END)
             self.pass_entry.delete(0, tk.END)
             self.save_credentials_var.set(False)
@@ -964,8 +938,8 @@ class App(tk.Tk):
 
         faq_items = [
             ("Onde são salvas as credenciais?",
-             "Ao marcar 'Salvar credenciais', elas são gravadas em "
-             "Documentos/Moodle_Credentials com criptografia Fernet."),
+             "Ao marcar 'Salvar credenciais', elas são guardadas no cofre do sistema "
+             "(Gerenciador de Credenciais do Windows), após um login bem-sucedido."),
             ("O que significa 'Mostrar Tarefas Vencidas'?",
              "Inclui na varredura atividades cujo prazo já passou."),
             ("O que 'Mostrar execução' faz?",
@@ -1083,22 +1057,4 @@ def create_browser(show_browser: bool = False) -> webdriver.Chrome:
     options.add_argument("--disable-dev-shm-usage")
     if not show_browser:
         options.add_argument("--headless")
-    service = Service(ChromeDriverManager().install())
-    return webdriver.Chrome(service=service, options=options)
-
-
-def get_icon_path(relative_path: str) -> str:
-    """
-    Resolve an asset path that works both in development and after
-    PyInstaller bundles the application into a single executable.
-
-    Args:
-        relative_path: Path to the asset relative to the project root.
-
-    Returns:
-        Absolute path to the asset, accounting for ``sys._MEIPASS`` when
-        running from a PyInstaller bundle.
-    """
-    if hasattr(sys, "_MEIPASS"):
-        return os.path.join(sys._MEIPASS, relative_path)
-    return os.path.join(os.path.abspath("."), relative_path)
+    return webdriver.Chrome(options=options)  # Selenium Manager fetches the matching ChromeDriver

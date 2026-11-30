@@ -9,7 +9,7 @@ Usage (PyCharm):
     3. The executable is written to dist/MoodleBot.exe.
 
 Requirements:
-    pip install pyinstaller webdriver-manager selenium cryptography
+    pip install -r requirements.txt pyinstaller
 """
 
 import os
@@ -30,25 +30,6 @@ ADD_DATA = [
     f"assets{os.pathsep}assets",
 ]
 
-# Modules that PyInstaller cannot detect through static analysis and must be
-# explicitly declared so they are included in the bundle.
-HIDDEN_IMPORTS = [
-    "tkinter",
-    "tkinter.ttk",
-    "tkinter.filedialog",
-    "tkinter.messagebox",
-    "selenium",
-    "selenium.webdriver.chrome.options",
-    "selenium.webdriver.chrome.service",
-    "webdriver_manager",
-    "webdriver_manager.chrome",
-    "cryptography",
-    "cryptography.fernet",
-    "logging",
-    "csv",
-    "threading",
-]
-
 # ─────────────────────────────────────────────────────────────────────────────
 # Argument assembly
 # ─────────────────────────────────────────────────────────────────────────────
@@ -64,9 +45,6 @@ args = [
 
 for data in ADD_DATA:
     args.append(f"--add-data={data}")
-
-for hi in HIDDEN_IMPORTS:
-    args.append(f"--hidden-import={hi}")
 
 # Icon is optional: a missing file emits a warning but does not abort the build.
 if ICON_PATH.exists():
