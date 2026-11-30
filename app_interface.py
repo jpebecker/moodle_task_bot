@@ -1,42 +1,16 @@
 import web_functions as functions
 import bisect
 import csv
+import ctypes
 import logging
 import threading
 import tkinter as tk
-from tkinter import ttk, filedialog
+from tkinter import ttk, filedialog, messagebox, font as tkfont
 from pathlib import Path
 from datetime import datetime
-from tkinter import messagebox
 import keyring
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Dark title bar — Windows 10 (build 19041+) and Windows 11
-# ─────────────────────────────────────────────────────────────────────────────
-import ctypes
-
-def set_dark_titlebar(window):
-    """
-    Enable the immersive dark title bar on Windows via the Desktop Window
-    Manager (DWM) API.  Falls back silently on Linux, macOS, or older
-    Windows builds where the API is unavailable.
-    """
-    try:
-        hwnd = ctypes.windll.user32.GetParent(window.winfo_id())
-        value = ctypes.c_int(1)
-        # DWMWA_USE_IMMERSIVE_DARK_MODE = 20 (Windows 11 / recent Windows 10)
-        result = ctypes.windll.dwmapi.DwmSetWindowAttribute(
-            hwnd, 20, ctypes.byref(value), ctypes.sizeof(value)
-        )
-        if result != 0:
-            # Fallback: attribute 19 (Windows 10 builds 19041-19042)
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                hwnd, 19, ctypes.byref(value), ctypes.sizeof(value)
-            )
-    except Exception:
-        pass  # No-op on non-Windows platforms
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Logging
@@ -48,35 +22,51 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+
 # ─────────────────────────────────────────────────────────────────────────────
-# Design tokens — single source of truth for the entire UI
+# Appearance — follows the Windows light/dark setting
 # ─────────────────────────────────────────────────────────────────────────────
-T = {
-    # Moodle-inspired palette: dark charcoal background + orange accent
-    "bg":           "#1A1A1A",   # Primary background (soft near-black)
-    "bg2":          "#242424",   # Secondary background: cards, panels, navbar
-    "bg3":          "#2E2E2E",   # Widget background: Entry, Text, Scrollbar
-    "accent":       "#F47B20",   # Moodle orange — primary button, highlights
-    "accent_hover": "#FF9340",   # Lighter orange for hover states
-    "success":      "#4CAF82",   # Mint green — submitted activity
-    "warning":      "#F4A820",   # Amber — pending activity
-    "danger":       "#E05252",   # Soft red — overdue / error
-    "text":         "#F0EDE8",   # Warm white (avoids harsh contrast with bg)
-    "text_dim":     "#8A8580",   # Warm grey — labels, placeholders, footer
-    "border":       "#3A3A3A",   # Subtle border colour
-    # Typography
-    "font_title":   ("Segoe UI", 16, "bold"),
-    "font_subtitle":("Segoe UI", 10),
-    "font_label":   ("Segoe UI", 10),
-    "font_entry":   ("Segoe UI", 11),
-    "font_btn":     ("Segoe UI", 10, "bold"),
-    "font_small":   ("Segoe UI", 8),
-    "font_table":   ("Segoe UI", 10),
-    # Table row colours — dark tints that complement the background
-    "row_enviado":  "#1A2E22",   # Dark green tint — submitted
-    "row_pendente": "#2E2210",   # Dark amber tint — pending
-    "row_atrasado": "#2E1414",   # Dark red tint — overdue
+def system_uses_light_theme() -> bool:
+    """Read the Windows "app mode" setting.  Dark on other platforms or on error."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+            return winreg.QueryValueEx(key, "AppsUseLightTheme")[0] == 1
+    except (ImportError, OSError):
+        return False
+
+
+# Contrast (WCAG) of each text colour on its surfaces is noted beside it.
+PALETTES = {
+    "dark": {
+        "bg":           "#1C1B1A",   # Window
+        "surface":      "#242322",   # Fields, table
+        "surface_alt":  "#2B2927",   # Alternate table rows, hover
+        "border":       "#3A3836",
+        "text":         "#F2EFEA",   # 15.0:1 on bg, 12.6:1 on surface_alt
+        "text_dim":     "#A8A29B",   # 6.8:1 on bg, 5.7:1 on surface_alt
+        "accent":       "#F98012",   # Moodle orange: primary action, progress, selection only
+        "accent_hover": "#FF9A40",
+        "on_accent":    "#1C1B1A",   # 6.7:1 on accent (white would be 2.7:1)
+        "danger":       "#FF8A80",   # Overdue — 6.4:1 on surface_alt
+    },
+    "light": {
+        "bg":           "#F6F5F3",
+        "surface":      "#FFFFFF",
+        "surface_alt":  "#F3F1EE",
+        "border":       "#DDD9D4",
+        "text":         "#1C1B1A",   # 15.8:1 on bg
+        "text_dim":     "#5E5953",   # 6.4:1 on bg, 6.2:1 on surface_alt
+        "accent":       "#B84D00",   # Deeper orange so white text passes: 5.1:1
+        "accent_hover": "#A04300",
+        "on_accent":    "#FFFFFF",
+        "danger":       "#B3261E",   # 5.8:1 on surface_alt
+    },
 }
+# shortcut: theme is read once at startup, restart to follow a change; upgrade if users ask.
+IS_DARK = not system_uses_light_theme()
+T = dict(PALETTES["dark" if IS_DARK else "light"])
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Credentials storage — OS keychain (Windows Credential Manager on Windows)
@@ -85,159 +75,127 @@ KEYRING_SERVICE = "MoodleBot"
 KEYRING_ENTRY   = "login"        # Stored value: "<user>\n<password>"
 LEGACY_CRED_DIR = Path.home() / "Documents" / "Moodle_Credentials"
 
-# Deadlines keep their time; this is the only display/export format.
+# Deadlines keep their time; this is the export format.
 DATE_FMT = "%d/%m/%Y %H:%M"
 ICON_PATH = Path(__file__).parent / "assets" / "iconeApp.ico"  # Also valid inside a PyInstaller bundle
 
+WEEKDAYS = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"]
+STATUS_LABEL = {"enviado": "✓  Enviada", "pendente": "○  Pendente", "atrasado": "✕  Atrasada"}
+
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Reusable widget helpers
+# Formatting helpers
 # ─────────────────────────────────────────────────────────────────────────────
-def _styled_button(parent, text, command, primary=True, width=None):
-    """
-    Create a flat, themed tk.Button with hover colour feedback.
+def time_left(due: datetime, now: datetime) -> str:
+    """Relative deadline in Portuguese: "em 5 h", "em 2 dias", "há 1 dia"."""
+    minutes = int((due - now).total_seconds() // 60)
+    future, minutes = minutes >= 0, abs(minutes)
+    if minutes < 60:
+        amount = f"{max(minutes, 1)} min"
+    elif minutes < 24 * 60:
+        amount = f"{minutes // 60} h"
+    else:
+        days = minutes // (24 * 60)
+        amount = f"{days} dia{'s' if days != 1 else ''}"
+    return f"em {amount}" if future else f"há {amount}"
 
-    Args:
-        parent:  Parent widget.
-        text:    Button label.
-        command: Callback executed on click.
-        primary: True for the orange accent style; False for the muted
-                 secondary style.
-        width:   Optional fixed character width.
 
-    Returns:
-        The configured tk.Button instance (not yet packed/gridded).
+def format_due(due: datetime, now: datetime) -> str:
+    """Short deadline for the table: "sex 04/12 · 23:59", with the year only when it differs."""
+    date = due.strftime("%d/%m" if due.year == now.year else "%d/%m/%Y")
+    return f"{WEEKDAYS[due.weekday()]} {date} · {due:%H:%M}"
+
+
+def status_label(status: str, tag: str) -> str:
+    """Symbol + word for the Status column, so meaning never rests on colour alone."""
+    s = status.lower()
+    if "com atraso" in s:
+        return "✓  Enviada com atraso"
+    if tag == "atrasado" and "envio" not in s and "enviado" not in s:
+        return "?  Sem status"
+    return STATUS_LABEL[tag]
+
+
+def set_dark_titlebar(window):
     """
-    bg     = T["accent"]       if primary else T["bg3"]
+    Match the Windows title bar to the dark palette via the DWM API.
+    No-op in light mode, on other platforms, or on older Windows builds.
+    """
+    if not IS_DARK:
+        return
+    try:
+        hwnd = ctypes.windll.user32.GetParent(window.winfo_id())
+        value = ctypes.c_int(1)
+        # DWMWA_USE_IMMERSIVE_DARK_MODE = 20 (Windows 11 / recent Windows 10)
+        if ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(value), ctypes.sizeof(value)):
+            # Fallback: attribute 19 (Windows 10 builds 19041-19042)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 19, ctypes.byref(value), ctypes.sizeof(value))
+    except Exception:
+        pass  # No-op on non-Windows platforms
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Widget helpers — paddings use Tk point units ("12p") so they scale with DPI
+# ─────────────────────────────────────────────────────────────────────────────
+def _button(parent, text, command, primary=False):
+    """Flat button with hover colour and a visible keyboard-focus ring."""
+    bg     = T["accent"]       if primary else T["surface_alt"]
     bg_hov = T["accent_hover"] if primary else T["border"]
-    fg     = "#FFFFFF"         if primary else T["text"]
-    kw = dict(
-        text=text, command=command,
+    fg     = T["on_accent"]    if primary else T["text"]
+    btn = tk.Button(
+        parent, text=text, command=command,
         bg=bg, fg=fg, activebackground=bg_hov, activeforeground=fg,
-        font=T["font_btn"], bd=0, relief=tk.FLAT,
-        padx=14, pady=7, cursor="hand2",
+        disabledforeground=T["text_dim"],
+        font=T["font_button"], bd=0, relief=tk.FLAT, cursor="hand2",
+        padx="12p", pady="5p",
+        highlightthickness=2, highlightbackground=T["bg"], highlightcolor=T["text"],
     )
-    if width:
-        kw["width"] = width
-    btn = tk.Button(parent, **kw)
-    btn.bind("<Enter>", lambda e: btn.config(bg=bg_hov))
+    btn.bind("<Enter>", lambda e: btn["state"] != tk.DISABLED and btn.config(bg=bg_hov))
     btn.bind("<Leave>", lambda e: btn.config(bg=bg))
+    btn.bind("<Return>", lambda e: btn.invoke())
     return btn
 
 
-def _styled_entry(parent, show=None, width=28):
-    """
-    Create a flat, themed tk.Entry with accent-coloured focus highlight.
+def _link(parent, text, command):
+    """Quiet text-only button for secondary actions, so the primary button stands alone."""
+    btn = tk.Button(
+        parent, text=text, command=command,
+        bg=T["bg"], fg=T["text_dim"], activebackground=T["bg"], activeforeground=T["text"],
+        font=T["font_button"], bd=0, relief=tk.FLAT, cursor="hand2", padx="4p", pady="2p",
+        highlightthickness=1, highlightbackground=T["bg"], highlightcolor=T["text"],
+    )
+    btn.bind("<Enter>", lambda e: btn.config(fg=T["text"]))
+    btn.bind("<Leave>", lambda e: btn.config(fg=T["text_dim"]))
+    btn.bind("<Return>", lambda e: btn.invoke())
+    return btn
 
-    Args:
-        parent: Parent widget.
-        show:   Character mask (e.g. ``"*"`` for password fields).
-        width:  Entry width in characters.
 
-    Returns:
-        The configured tk.Entry instance (not yet packed/gridded).
-    """
+def _entry(parent, show=None):
+    """Flat text field with a border that turns accent-coloured on focus."""
     return tk.Entry(
-        parent, show=show, width=width,
-        bg=T["bg3"], fg=T["text"], insertbackground=T["text"],
-        relief=tk.FLAT, bd=0, font=T["font_entry"],
-        highlightthickness=1, highlightbackground=T["border"],
-        highlightcolor=T["accent"],
+        parent, show=show, width=30,
+        bg=T["surface"], fg=T["text"], insertbackground=T["text"],
+        disabledbackground=T["surface_alt"], disabledforeground=T["text_dim"],
+        relief=tk.FLAT, bd=0, font=T["font_body"],
+        highlightthickness=1, highlightbackground=T["border"], highlightcolor=T["accent"],
     )
 
 
-def _styled_check(parent, text, variable):
-    """
-    Create a themed tk.Checkbutton consistent with the dark colour scheme.
-
-    Args:
-        parent:   Parent widget.
-        text:     Label displayed next to the checkbox.
-        variable: tk.BooleanVar bound to this checkbutton.
-
-    Returns:
-        The configured tk.Checkbutton instance (not yet packed/gridded).
-    """
+def _check(parent, text, variable):
+    """Checkbox in the window palette with a visible keyboard-focus ring."""
     return tk.Checkbutton(
         parent, text=text, variable=variable,
-        bg=T["bg"], fg=T["text_dim"], selectcolor=T["bg3"],
+        bg=T["bg"], fg=T["text"], selectcolor=T["surface"],
         activebackground=T["bg"], activeforeground=T["text"],
-        font=T["font_label"], bd=0, cursor="hand2",
+        font=T["font_body"], bd=0, cursor="hand2", anchor="w",
+        highlightthickness=1, highlightbackground=T["bg"], highlightcolor=T["text"],
     )
 
 
-def _separator(parent, pady=(0, 0)):
-    """
-    Render a 1 px horizontal rule using the border colour token.
-
-    Args:
-        parent: Parent widget.
-        pady:   Vertical padding tuple applied to the frame.
-
-    Returns:
-        The tk.Frame acting as the separator line.
-    """
-    f = tk.Frame(parent, bg=T["border"], height=1)
-    f.pack(fill=tk.X, padx=20, pady=pady)
-    return f
-
-
-def _apply_ttk_style():
-    """
-    Apply the custom dark theme to all ttk widgets used by the application
-    (Notebook, Treeview, Scrollbar, Progressbar).  Must be called once
-    before any ttk widget is instantiated.
-    """
-    style = ttk.Style()
-    style.theme_use("clam")
-
-    # Notebook tabs
-    style.configure(
-        "TNotebook",
-        background=T["bg"], borderwidth=0, tabmargins=0,
-    )
-    style.configure(
-        "TNotebook.Tab",
-        background=T["bg2"], foreground=T["text_dim"],
-        font=T["font_label"], padding=(16, 6), borderwidth=0,
-    )
-    style.map(
-        "TNotebook.Tab",
-        background=[("selected", T["bg"]), ("active", T["bg3"])],
-        foreground=[("selected", T["accent"]), ("active", T["text"])],
-    )
-
-    # Results Treeview
-    style.configure(
-        "Moodle.Treeview",
-        background=T["bg2"], foreground=T["text"],
-        fieldbackground=T["bg2"], rowheight=28,
-        font=T["font_table"], borderwidth=0,
-    )
-    style.configure(
-        "Moodle.Treeview.Heading",
-        background=T["bg3"], foreground=T["accent"],
-        font=("Segoe UI", 10, "bold"), relief=tk.FLAT, borderwidth=0,
-    )
-    style.map(
-        "Moodle.Treeview",
-        background=[("selected", T["accent"])],
-        foreground=[("selected", "#FFFFFF")],
-    )
-
-    # Scrollbar
-    style.configure(
-        "Moodle.Vertical.TScrollbar",
-        background=T["bg3"], troughcolor=T["bg2"],
-        borderwidth=0, arrowsize=12,
-    )
-
-    # Progress bar
-    style.configure(
-        "Moodle.Horizontal.TProgressbar",
-        troughcolor=T["bg3"], background=T["accent"],
-        borderwidth=0, thickness=6,
-    )
+def _label(parent, text, role="body", dim=False, **kw):
+    """Label using a type-scale role: title, heading, body, caption."""
+    return tk.Label(parent, text=text, font=T[f"font_{role}"], bg=kw.pop("bg", T["bg"]),
+                    fg=T["text_dim"] if dim else T["text"], justify="left", anchor="w", **kw)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -248,16 +206,21 @@ class App(tk.Tk):
     Root Tkinter window for MoodleBot.
 
     Manages the full application lifecycle: login screen, scraping progress
-    screen, results table, notes tab, and help/FAQ screens.  All browser
+    screen, results table, notes tab, and help screen.  All browser
     automation is delegated to :mod:`web_functions` and executed on a
     background daemon thread to keep the UI responsive.
     """
 
     def __init__(self):
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)  # Crisp text on scaled displays
+        except Exception:
+            pass  # Not Windows, or older than 8.1
         super().__init__()
+        self._load_fonts()
         self.resizable(False, False)
         self.configure(bg=T["bg"])
-        _apply_ttk_style()
+        self._apply_ttk_style()
 
         # UI state references
         self.user_entry           = None
@@ -275,7 +238,7 @@ class App(tk.Tk):
         self.notes_text           = None
         self.status_bar           = None   # Inline status label on the login screen
         self.progress_bar         = None
-        self.counter_label        = None
+        self._subject_total       = 0
 
         try:
             self.iconbitmap(ICON_PATH)
@@ -286,100 +249,134 @@ class App(tk.Tk):
         self.create_main_ui()
         self.after(10, lambda: set_dark_titlebar(self))
 
+    # ── Theme ────────────────────────────────────────────────────────────────
+    def _load_fonts(self):
+        """Pick Windows 11's Segoe UI Variable when installed, else classic Segoe UI."""
+        families = set(tkfont.families(self))
+
+        def pick(*names):
+            return next((n for n in names if n in families), "Segoe UI")
+
+        display = pick("Segoe UI Variable Display Semib", "Segoe UI Semibold")
+        strong  = pick("Segoe UI Variable Text Semibold", "Segoe UI Semibold")
+        text    = pick("Segoe UI Variable Text")
+        small   = pick("Segoe UI Variable Small")
+        T.update(
+            font_title=(display, 20),     # Screen headline
+            font_heading=(strong, 12),    # Section titles
+            font_button=(strong, 10),
+            font_body=(text, 11),         # Fields, table rows, notes
+            font_strong=(strong, 11),
+            font_caption=(small, 9),      # Hints, table headings
+        )
+
+    def _apply_ttk_style(self):
+        """Theme the ttk widgets (Notebook, Treeview, Scrollbar, Progressbar)."""
+        px = self.winfo_pixels
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        flat = dict(bordercolor=T["bg"], lightcolor=T["bg"], darkcolor=T["bg"], borderwidth=0)
+
+        style.configure("TNotebook", background=T["bg"], tabmargins=(px("12p"), px("8p"), 0, 0), **flat)
+        style.configure("TNotebook.Tab", background=T["bg"], foreground=T["text_dim"],
+                        font=T["font_strong"], padding=(px("10p"), px("5p")), **flat)
+        style.map("TNotebook.Tab",  # Override clam's raised, outlined selected tab
+                  background=[("selected", T["surface_alt"]), ("active", T["surface_alt"])],
+                  foreground=[("selected", T["text"]), ("active", T["text"])],
+                  lightcolor=[("selected", T["surface_alt"])], bordercolor=[("selected", T["surface_alt"])],
+                  expand=[("selected", (0, 0, 0, 0))])
+
+        style.configure("Moodle.Treeview", background=T["surface"], foreground=T["text"],
+                        fieldbackground=T["surface"], rowheight=px("22p"), font=T["font_body"],
+                        bordercolor=T["border"], lightcolor=T["surface"], darkcolor=T["surface"])
+        style.configure("Moodle.Treeview.Heading", background=T["surface"], foreground=T["text_dim"],
+                        font=T["font_caption"], relief=tk.FLAT, padding=(px("6p"), px("4p")),
+                        bordercolor=T["border"], lightcolor=T["surface"], darkcolor=T["surface"])
+        style.map("Moodle.Treeview.Heading", background=[("active", T["surface_alt"])])
+        style.map("Moodle.Treeview", background=[("selected", T["accent"])],
+                  foreground=[("selected", T["on_accent"])])
+
+        style.configure("Moodle.Vertical.TScrollbar", background=T["surface_alt"], troughcolor=T["surface"],
+                        arrowcolor=T["text_dim"], bordercolor=T["surface"],
+                        lightcolor=T["surface_alt"], darkcolor=T["surface_alt"], arrowsize=px("9p"))
+        style.map("Moodle.Vertical.TScrollbar", background=[("active", T["border"])])
+
+        style.configure("Moodle.Horizontal.TProgressbar", troughcolor=T["surface_alt"], background=T["accent"],
+                        bordercolor=T["surface_alt"], lightcolor=T["accent"], darkcolor=T["accent"],
+                        thickness=px("3p"))
+
+    def _new_screen(self, title: str, resizable: bool = False):
+        """Clear the window and reset its size so it fits the next screen's content."""
+        for widget in self.winfo_children():
+            widget.destroy()
+        self.unbind("<Escape>")
+        self.title(title)
+        self.resizable(resizable, resizable)
+        self.minsize(1, 1)
+        self.geometry("")  # Natural size: never clips content at 125-200 % display scaling
+        self.after(10, lambda: set_dark_titlebar(self))
+
     # ── Login screen ──────────────────────────────────────────────────────────
     def create_main_ui(self):
         """Build and display the login screen, clearing any existing widgets."""
-        for widget in self.winfo_children():
-            widget.destroy()
+        self._new_screen("MoodleBot")
         self.all_activities = []
+        wrap = self.winfo_pixels("250p")
 
-        self.title("Moodle Activity Bot")
-        self.geometry("360x480")
-        self.configure(bg=T["bg"])
+        page = tk.Frame(self, bg=T["bg"])
+        page.pack(fill=tk.BOTH, expand=True, padx="20p", pady=("16p", "18p"))
 
-        # Header
-        header = tk.Frame(self, bg=T["bg"])
-        header.pack(fill=tk.X, padx=30, pady=(28, 6))
-        tk.Label(header, text="📚 MoodleBot", font=T["font_title"],
-                 bg=T["bg"], fg=T["accent"]).pack(anchor="w")
-        tk.Label(header, text="Automação de atividades da UFSC",
-                 font=T["font_subtitle"], bg=T["bg"], fg=T["text_dim"]).pack(anchor="w")
-
-        _separator(self, pady=(6, 16))
+        header = tk.Frame(page, bg=T["bg"])
+        header.pack(fill=tk.X)
+        _label(header, "MoodleBot", "title").pack(side=tk.LEFT)
+        _link(header, "Ajuda", self.show_faq_screen).pack(side=tk.RIGHT, anchor="n")
+        _label(page, "Seus prazos do Moodle UFSC em uma lista só.", dim=True,
+               wraplength=wrap).pack(fill=tk.X, pady=("2p", "16p"))
 
         # Credentials form
-        form = tk.Frame(self, bg=T["bg"])
-        form.pack(fill=tk.X, padx=30)
+        _label(page, "Usuário", "caption", dim=True).pack(fill=tk.X)
+        self.user_entry = _entry(page)
+        self.user_entry.pack(fill=tk.X, ipady="4p", pady=("3p", "10p"))
 
-        tk.Label(form, text="Usuário", font=T["font_label"],
-                 bg=T["bg"], fg=T["text_dim"]).pack(anchor="w")
-        self.user_entry = _styled_entry(form)
-        self.user_entry.pack(fill=tk.X, ipady=6, pady=(2, 10))
+        _label(page, "Senha", "caption", dim=True).pack(fill=tk.X)
+        pass_row = tk.Frame(page, bg=T["bg"])
+        pass_row.pack(fill=tk.X, pady=("3p", "12p"))
+        self.pass_entry = _entry(pass_row, show="•")
+        self.pass_entry.pack(side=tk.LEFT, expand=True, fill=tk.X, ipady="4p")
+        self._eye_btn = _link(pass_row, "Mostrar", self._toggle_password)
+        self._eye_btn.pack(side=tk.LEFT, padx=("6p", 0))
 
-        tk.Label(form, text="Senha", font=T["font_label"],
-                 bg=T["bg"], fg=T["text_dim"]).pack(anchor="w")
-
-        # Password row with show/hide toggle
-        pass_row = tk.Frame(form, bg=T["bg"])
-        pass_row.pack(fill=tk.X, pady=(2, 10))
-        self.pass_entry = _styled_entry(pass_row, show="*")
-        self.pass_entry.pack(side=tk.LEFT, expand=True, fill=tk.X, ipady=6)
-        self._pass_visible = False
-        eye_btn = tk.Button(
-            pass_row, text="👁", bg=T["bg3"], fg=T["text_dim"],
-            bd=0, relief=tk.FLAT, cursor="hand2", font=("Segoe UI", 11),
-            activebackground=T["bg3"], activeforeground=T["text"],
-            command=self._toggle_password,
-        )
-        eye_btn.pack(side=tk.LEFT, padx=(4, 0))
-        self._eye_btn = eye_btn
-
-        # Options
-        opts = tk.Frame(self, bg=T["bg"])
-        opts.pack(fill=tk.X, padx=30)
         self.save_credentials_var = tk.BooleanVar()
         self.all_time_var         = tk.BooleanVar()
         self.show_browser_var     = tk.BooleanVar()
-        _styled_check(opts, "Salvar credenciais",       self.save_credentials_var).pack(anchor="w")
-        _styled_check(opts, "Mostrar tarefas vencidas", self.all_time_var).pack(anchor="w")
-        _styled_check(opts, "Mostrar execução",         self.show_browser_var).pack(anchor="w")
+        for text, var in [("Lembrar meu login",                    self.save_credentials_var),
+                          ("Incluir tarefas vencidas",             self.all_time_var),
+                          ("Mostrar o navegador durante a busca",  self.show_browser_var)]:
+            _check(page, text, var).pack(fill=tk.X)
 
-        # Placeholder frame for the "clear credentials" button (populated by load_credentials)
-        self.cred_frame = tk.Frame(self, bg=T["bg"])
-        self.cred_frame.pack(fill=tk.X, padx=30, pady=(4, 0))
-        self.clear_btn = None
-
-        _separator(self, pady=(16, 14))
-
-        btn_row = tk.Frame(self, bg=T["bg"])
-        btn_row.pack(fill=tk.X, padx=30)
-        _styled_button(btn_row, "Entrar", self.check_login).pack(fill=tk.X, ipady=2)
+        self._login_btn = _button(page, "Entrar", self.check_login, primary=True)
+        self._login_btn.pack(fill=tk.X, pady=("16p", 0))
 
         # Inline status label (replaces modal messageboxes for transient feedback)
-        self.status_bar = tk.Label(
-            self, text="", font=T["font_small"],
-            bg=T["bg"], fg=T["text_dim"],
-        )
-        self.status_bar.pack(pady=(8, 0))
+        self.status_bar = _label(page, "", "caption", dim=True, wraplength=wrap)
+        self.status_bar.pack(fill=tk.X, pady=("6p", 0))
 
-        tk.Frame(self, bg=T["bg"]).pack(expand=True)  # Vertical spacer
-        self._build_footer(self)
+        # Holds the "forget saved login" button (populated by load_credentials)
+        self.cred_frame = tk.Frame(page, bg=T["bg"])
+        self.cred_frame.pack(fill=tk.X)
+        self.clear_btn = None
 
-        # Help button (top-right corner)
-        tk.Button(
-            self, text="?", bg=T["bg2"], fg=T["text_dim"],
-            bd=0, relief=tk.FLAT, font=T["font_small"],
-            cursor="hand2", activebackground=T["bg2"],
-            command=self.show_faq_screen,
-        ).place(relx=1.0, rely=0.0, x=-10, y=8, anchor="ne")
+        for entry in (self.user_entry, self.pass_entry):
+            entry.bind("<Return>", lambda e: self.check_login())
 
         self.load_credentials()
+        (self._login_btn if self.user_entry.get() else self.user_entry).focus_set()
 
     def _toggle_password(self):
         """Toggle password field visibility between masked and plain text."""
-        self._pass_visible = not self._pass_visible
-        self.pass_entry.config(show="" if self._pass_visible else "*")
-        self._eye_btn.config(fg=T["accent"] if self._pass_visible else T["text_dim"])
+        visible = self.pass_entry.cget("show") == ""
+        self.pass_entry.config(show="•" if visible else "")
+        self._eye_btn.config(text="Mostrar" if visible else "Ocultar")
 
     def _set_status(self, msg: str, color: str = None):
         """
@@ -390,7 +387,7 @@ class App(tk.Tk):
             color: Hex colour for the label; defaults to ``T["text_dim"]``.
         """
         def _do():
-            if self.status_bar:
+            if self.status_bar and self.status_bar.winfo_exists():
                 self.status_bar.config(text=msg, fg=color or T["text_dim"])
         self.after(0, _do)
 
@@ -424,13 +421,14 @@ class App(tk.Tk):
         password = self.pass_entry.get().strip()
 
         if not user or not password:
-            self._set_status("⚠  Preencha usuário e senha.", T["warning"])
+            self._set_status("Preencha usuário e senha para entrar.", T["danger"])
+            (self.pass_entry if user else self.user_entry).focus_set()
             return
 
         self.username = user
         self.user_entry.config(state="disabled")
         self.pass_entry.config(state="disabled")
-        self._set_status("Conectando...", T["accent"])
+        self._set_status("Conectando ao Moodle…")
         save = self.save_credentials_var.get()  # Read now: the checkbox is destroyed with the login screen
         threading.Thread(target=self.run_login, args=(user, password, save), daemon=True).start()
 
@@ -452,12 +450,13 @@ class App(tk.Tk):
             )
         except Exception:
             logger.exception("Falha ao iniciar o navegador ou conectar ao Moodle.")
-            self._abort("✖  Falha ao conectar ao Moodle. Verifique o Chrome e a internet.")
+            self._abort("Não foi possível conectar ao Moodle. Confira se o Chrome está "
+                        "instalado e se há internet, e tente de novo.")
             return
 
         if result["status"] == "error":
             logger.warning("Falha no login.")
-            self._abort("✖  Credenciais inválidas.")
+            self._abort("Usuário ou senha incorretos.")
             return
 
         if save:  # Only after Moodle accepted them, so a typo never overwrites a good login
@@ -477,14 +476,10 @@ class App(tk.Tk):
         Replace the login screen with the scraping progress screen,
         including the results Treeview, progress bar, and notes tab.
         """
-        for widget in self.winfo_children():
-            widget.destroy()
-
-        self.title("Moodle Activity Bot — Varredura em andamento")
-        self.geometry("1020x600")
-        self.resizable(True, True)
-        self.configure(bg=T["bg"])
-        self.after(10, lambda: set_dark_titlebar(self))
+        self._new_screen("MoodleBot — Atividades", resizable=True)
+        px = self.winfo_pixels
+        self.geometry(f"{px('720p')}x{px('420p')}")
+        self.minsize(px("480p"), px("280p"))
 
         notebook = ttk.Notebook(self)
         notebook.pack(fill=tk.BOTH, expand=True)
@@ -493,130 +488,89 @@ class App(tk.Tk):
         act_frame = tk.Frame(notebook, bg=T["bg"])
 
         top = tk.Frame(act_frame, bg=T["bg"])
-        top.pack(fill=tk.X, padx=16, pady=(14, 6))
-
-        left_top = tk.Frame(top, bg=T["bg"])
-        left_top.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self.main_title = tk.Label(
-            left_top, text="🔍  Varredura em andamento…",
-            font=T["font_title"], bg=T["bg"], fg=T["accent"],
-        )
-        self.main_title.pack(anchor="w")
-        self.description = tk.Label(
-            left_top,
-            text="Aguarde enquanto o bot coleta as atividades.",
-            font=T["font_subtitle"], bg=T["bg"], fg=T["text_dim"],
-        )
-        self.description.pack(anchor="w", pady=(2, 0))
-
-        # Activity counter and CSV export button (top-right)
-        right_top = tk.Frame(top, bg=T["bg"])
-        right_top.pack(side=tk.RIGHT)
-        self.counter_label = tk.Label(
-            right_top, text="0 atividades", font=T["font_subtitle"],
-            bg=T["bg"], fg=T["text_dim"],
-        )
-        self.counter_label.pack(anchor="e")
-        self._export_btn = _styled_button(
-            right_top, "⬇  Exportar CSV", self._export_csv, primary=False,
-        )
-        self._export_btn.pack(anchor="e", pady=(6, 0))
+        top.pack(fill=tk.X, padx="16p", pady=("14p", "8p"))
+        self._export_btn = _button(top, "Exportar CSV", self._export_csv)
+        self._export_btn.pack(side=tk.RIGHT, anchor="n")
         self._export_btn.config(state=tk.DISABLED)  # Enabled when scraping completes
+        self.main_title = _label(top, "Buscando atividades…", "title")
+        self.main_title.pack(fill=tk.X)
+        self.description = _label(top, "Entrando no Moodle…", dim=True)
+        self.description.pack(fill=tk.X, pady=("2p", 0))
 
-        # Progress bar
-        prog_frame = tk.Frame(act_frame, bg=T["bg"])
-        prog_frame.pack(fill=tk.X, padx=16, pady=(0, 8))
-        self._prog_label = tk.Label(
-            prog_frame, text="Iniciando…",
-            font=T["font_small"], bg=T["bg"], fg=T["text_dim"],
-        )
-        self._prog_label.pack(anchor="w")
-        self.progress_bar = ttk.Progressbar(
-            prog_frame, style="Moodle.Horizontal.TProgressbar",
-            orient=tk.HORIZONTAL, mode="determinate",
-        )
-        self.progress_bar.pack(fill=tk.X, pady=(2, 0))
+        self.progress_bar = ttk.Progressbar(act_frame, style="Moodle.Horizontal.TProgressbar",
+                                            orient=tk.HORIZONTAL, mode="indeterminate")
+        self.progress_bar.pack(fill=tk.X, padx="16p", pady=(0, "10p"))
+        self.progress_bar.start(15)  # Indeterminate until the subject count is known
 
-        # Results table
-        table_frame = tk.Frame(act_frame, bg=T["bg"])
-        table_frame.pack(fill=tk.BOTH, expand=True, padx=16, pady=(0, 10))
+        # Results table, wrapped in a 1 px border
+        table_frame = tk.Frame(act_frame, bg=T["border"], padx=1, pady=1)
+        table_frame.pack(fill=tk.BOTH, expand=True, padx="16p", pady=(0, "16p"))
 
-        self.table = ttk.Treeview(
-            table_frame,
-            style="Moodle.Treeview",
-            columns=("Disciplina", "Tarefa", "Prazo", "Status"),
-            show="headings",
-        )
-        col_cfg = {
-            "Disciplina": (220, tk.W),
-            "Tarefa":     (340, tk.W),
-            "Prazo":      (130, tk.CENTER),
-            "Status":     (200, tk.CENTER),
+        columns = {  # id: (heading, width, anchor, stretch)
+            "status":     ("Status",     "120p", tk.W, False),
+            "prazo":      ("Prazo",      "110p", tk.W, False),
+            "quando":     ("Quando",      "70p", tk.W, False),
+            "tarefa":     ("Tarefa",     "220p", tk.W, True),
+            "disciplina": ("Disciplina", "160p", tk.W, True),
         }
-        for col, (w, anchor) in col_cfg.items():
-            self.table.heading(col, text=col)
-            self.table.column(col, width=w, anchor=anchor, stretch=(col == "Tarefa"))
+        self.table = ttk.Treeview(table_frame, style="Moodle.Treeview",
+                                  columns=tuple(columns), show="headings")
+        for col, (heading, width, anchor, stretch) in columns.items():
+            self.table.heading(col, text=heading, anchor=tk.W)
+            self.table.column(col, width=px(width), minwidth=px("50p"), anchor=anchor, stretch=stretch)
 
-        self.table.tag_configure("enviado",  background=T["row_enviado"],  foreground=T["success"])
-        self.table.tag_configure("pendente", background=T["row_pendente"], foreground=T["warning"])
-        self.table.tag_configure("atrasado", background=T["row_atrasado"], foreground=T["danger"])
+        self.table.tag_configure("enviado",  foreground=T["text_dim"])  # Done: recedes
+        self.table.tag_configure("pendente", foreground=T["text"])
+        self.table.tag_configure("atrasado", foreground=T["danger"])    # Red means overdue, nothing else
+        self.table.tag_configure("odd",      background=T["surface_alt"])
 
         vsb = ttk.Scrollbar(table_frame, orient=tk.VERTICAL,
-                            style="Moodle.Vertical.TScrollbar",
-                            command=self.table.yview)
+                            style="Moodle.Vertical.TScrollbar", command=self.table.yview)
         self.table.configure(yscrollcommand=vsb.set)
         vsb.pack(side=tk.RIGHT, fill=tk.Y)
         self.table.pack(fill=tk.BOTH, expand=True)
 
-        # Colour legend
-        legend = tk.Frame(act_frame, bg=T["bg"])
-        legend.pack(fill=tk.X, padx=16, pady=(0, 6))
-        for colour, label in [
-            (T["success"], "Enviado"),
-            (T["warning"], "Pendente"),
-            (T["danger"],  "Atrasado / Erro"),
-        ]:
-            tk.Label(legend, text=f"● {label}", font=T["font_small"],
-                     bg=T["bg"], fg=colour).pack(side=tk.LEFT, padx=(0, 16))
-
-        notebook.add(act_frame, text="  Atividades  ")
+        notebook.add(act_frame, text="Atividades")
 
         # ── Notes tab
         notes_frame = tk.Frame(notebook, bg=T["bg"])
-        tk.Label(notes_frame, text="Anotações Pessoais",
-                 font=T["font_title"], bg=T["bg"], fg=T["accent"]).pack(
-            anchor="w", padx=16, pady=(14, 4))
-        _separator(notes_frame, pady=(0, 8))
-        self.notes_text = tk.Text(
-            notes_frame, wrap="word",
-            bg=T["bg3"], fg=T["text"], insertbackground=T["text"],
-            relief=tk.FLAT, bd=0, font=("Segoe UI", 10),
-            padx=12, pady=12,
-            highlightthickness=1, highlightbackground=T["border"],
-        )
-        self.notes_text.pack(fill=tk.BOTH, expand=True, padx=16, pady=(0, 8))
-        self.load_notes()
-        _styled_button(notes_frame, "💾  Salvar Anotações", self.save_notes).pack(
-            anchor="e", padx=16, pady=(0, 12))
-        notebook.add(notes_frame, text="  Anotações  ")
+        bar = tk.Frame(notes_frame, bg=T["bg"])
+        bar.pack(side=tk.BOTTOM, fill=tk.X, padx="16p", pady=(0, "16p"))
+        _button(bar, "Salvar anotações", self.save_notes, primary=True).pack(side=tk.RIGHT)
+        self._notes_hint = _label(bar, "Ctrl+S salva. Ficam só neste computador.", "caption", dim=True)
+        self._notes_hint.pack(side=tk.LEFT)
 
-        self._build_footer(self)
+        text_border = tk.Frame(notes_frame, bg=T["border"], padx=1, pady=1)
+        text_border.pack(fill=tk.BOTH, expand=True, padx="16p", pady=("14p", "10p"))
+        self.notes_text = tk.Text(
+            text_border, wrap="word", undo=True,
+            bg=T["surface"], fg=T["text"], insertbackground=T["text"],
+            selectbackground=T["accent"], selectforeground=T["on_accent"],
+            relief=tk.FLAT, bd=0, font=T["font_body"], padx="10p", pady="8p",
+            highlightthickness=0, spacing1=2, spacing3=2,
+        )
+        self.notes_text.pack(fill=tk.BOTH, expand=True)
+        self.notes_text.bind("<Control-s>", lambda e: (self.save_notes(), "break")[1])
+        self.load_notes()
+        notebook.add(notes_frame, text="Anotações")
 
     def _init_progress(self, total: int):
         """
-        Initialise the progress bar with the total number of subjects.
+        Switch the progress bar to determinate once the subject count is known.
 
         Args:
             total: Number of subjects to be scraped.
         """
+        self._subject_total = total
         if self.progress_bar:
-            self.progress_bar.config(maximum=max(total, 1), value=0)
-        if self._prog_label:
-            self._prog_label.config(text=f"0 / {total} disciplinas")
+            self.progress_bar.stop()
+            self.progress_bar.config(mode="determinate", maximum=max(total, 1), value=0)
+        if self.description:
+            self.description.config(text=f"0 de {total} disciplinas")
 
     def _step_progress(self, done: int, total: int, subject_name: str):
         """
-        Advance the progress bar by one step and update the subject label.
+        Advance the progress bar by one step and name the subject being read.
 
         Args:
             done:         Number of subjects processed so far.
@@ -624,15 +578,9 @@ class App(tk.Tk):
             subject_name: Name of the subject currently being processed.
         """
         if self.progress_bar:
-            self.progress_bar.config(value=done)
-        if self._prog_label:
-            self._prog_label.config(text=f"{done} / {total} — {subject_name}")
-
-    def _update_counter(self):
-        """Refresh the activity counter label with the current total."""
-        n = len(self.all_activities)
-        if self.counter_label:
-            self.counter_label.config(text=f"{n} atividade{'s' if n != 1 else ''}")
+            self.progress_bar.config(value=done - 1)
+        if self.description:
+            self.description.config(text=f"Disciplina {done} de {total} · {subject_name}")
 
     # ── CSV export ────────────────────────────────────────────────────────────
     def _export_csv(self):
@@ -641,7 +589,6 @@ class App(tk.Tk):
         to a UTF-8 CSV file, sorted by due date.
         """
         if not self.all_activities:
-            messagebox.showinfo("Exportar", "Nenhuma atividade para exportar.")
             return
         path = filedialog.asksaveasfilename(
             defaultextension=".csv",
@@ -657,9 +604,12 @@ class App(tk.Tk):
                 writer.writerows(  # all_activities is already sorted by due date
                     {**a, "Prazo": a["Prazo"].strftime(DATE_FMT)} for a in self.all_activities
                 )
-            messagebox.showinfo("Exportado", f"Arquivo salvo em:\n{path}")
+            self._export_btn.config(text="✓  CSV salvo")
+            self.after(2500, lambda: self._export_btn.winfo_exists()
+                       and self._export_btn.config(text="Exportar CSV"))
         except Exception as e:
-            messagebox.showerror("Erro", f"Não foi possível salvar: {e}")
+            messagebox.showerror("Não foi possível exportar",
+                                 f"O arquivo não foi salvo: {e}\nEscolha outra pasta e tente de novo.")
 
     # ── Multiple curriculum selection ─────────────────────────────────────────
     def show_curriculum_opt(self, curriculum_numbers: list):
@@ -672,9 +622,10 @@ class App(tk.Tk):
                                 :func:`web_functions.login_moodle`.
         """
         window = tk.Toplevel(self)
-        window.title("Selecione a matrícula")
+        window.title("Escolha a matrícula")
         window.configure(bg=T["bg"])
         window.resizable(False, False)
+        window.transient(self)
         window.grab_set()
         window.after(10, lambda: set_dark_titlebar(window))
 
@@ -682,16 +633,21 @@ class App(tk.Tk):
             window.destroy()
             self._abort("Seleção de matrícula cancelada.")
         window.protocol("WM_DELETE_WINDOW", _cancel)
+        window.bind("<Escape>", lambda e: _cancel())
 
-        tk.Label(window, text="Selecione a matrícula",
-                 font=T["font_title"], bg=T["bg"], fg=T["accent"]).pack(pady=(20, 4), padx=30)
-        tk.Label(window, text="Você possui mais de um vínculo ativo.",
-                 font=T["font_subtitle"], bg=T["bg"], fg=T["text_dim"]).pack(pady=(0, 16), padx=30)
+        page = tk.Frame(window, bg=T["bg"])
+        page.pack(fill=tk.BOTH, padx="20p", pady="18p")
+        _label(page, "Escolha a matrícula", "heading").pack(fill=tk.X)
+        _label(page, "Sua conta tem mais de um vínculo ativo na UFSC.",
+               dim=True).pack(fill=tk.X, pady=("2p", "12p"))
+        buttons = []
         for uid, link in curriculum_numbers:
-            _styled_button(window, uid,
-                           command=lambda l=link: self.select_identity(l, window),
-                           primary=False).pack(fill=tk.X, padx=30, pady=4)
-        tk.Frame(window, bg=T["bg"], height=16).pack()
+            btn = _button(page, uid, lambda l=link: self.select_identity(l, window))
+            btn.pack(fill=tk.X, pady="2p")
+            buttons.append(btn)
+        _button(page, "Cancelar", _cancel).pack(anchor="e", pady=("12p", 0))
+        if buttons:
+            buttons[0].focus_set()
 
     def select_identity(self, user_link: str, window: tk.Toplevel):
         """
@@ -719,7 +675,7 @@ class App(tk.Tk):
             subjects = functions.get_subjects(self.main_browser)
         except Exception:
             logger.exception("Erro ao selecionar matrícula.")
-            self._abort("✖  Erro ao selecionar a matrícula.")
+            self._abort("Não foi possível abrir essa matrícula. Tente de novo.")
             return
         self.loop_subject(subjects)
 
@@ -736,7 +692,7 @@ class App(tk.Tk):
                            if the subject list failed to load.
         """
         if subjects_list is None:
-            self._abort("✖  Não foi possível carregar as disciplinas.")
+            self._abort("Não foi possível carregar suas disciplinas. Tente de novo em instantes.")
             return
 
         logger.info("Disciplinas coletadas: %s", subjects_list)
@@ -783,15 +739,20 @@ class App(tk.Tk):
                       (a datetime) and ``Status``.
         """
         logger.info("Nova atividade: %s | %s", activity["Disciplina"], activity["Tarefa"])
-        i = bisect.bisect_right(self.all_activities, activity["Prazo"], key=lambda a: a["Prazo"])
+        now = datetime.now()
+        due = activity["Prazo"]
+        tag = self._resolve_tag(activity["Status"], due)
+        i = bisect.bisect_right(self.all_activities, due, key=lambda a: a["Prazo"])
         self.all_activities.insert(i, activity)
         self.table.insert(
             "", i,
-            values=(activity["Disciplina"], activity["Tarefa"],
-                    activity["Prazo"].strftime(DATE_FMT), activity["Status"]),
-            tags=(self._resolve_tag(activity["Status"], activity["Prazo"]),),
+            values=(status_label(activity["Status"], tag), format_due(due, now), time_left(due, now),
+                    activity["Tarefa"], activity["Disciplina"]),
+            tags=(tag,),
         )
-        self._update_counter()
+        # Re-stripe: an insert in the middle shifts every row below it
+        for n, row in enumerate(self.table.get_children()):
+            self.table.item(row, tags=(self.table.item(row, "tags")[0],) + (("odd",) if n % 2 else ()))
 
     @staticmethod
     def _resolve_tag(status: str, prazo: datetime) -> str:
@@ -808,41 +769,46 @@ class App(tk.Tk):
         s = status.lower()
         if "nenhum envio" in s or "não enviado" in s:
             return "atrasado" if prazo < datetime.today() else "pendente"
-        if "enviado com atraso" in s:
-            return "atrasado"
-        if "enviado" in s:
+        if "enviado" in s:  # Includes "enviado com atraso": done, nothing left to act on
             return "enviado"
         return "atrasado"
 
     def has_ended_ui(self, failed: bool = False):
         """
-        Update the UI to reflect that scraping has completed: set the title,
-        update status labels, fill the progress bar, and enable CSV export.
+        Update the UI to reflect that scraping has completed: summarise what
+        is pending, hide the progress bar, and enable CSV export.
 
         Args:
             failed: True when the scan stopped early; partial results stay visible.
         """
-        self.title("Moodle Activity Bot — " + ("Interrompido" if failed else "Concluído"))
+        n = len(self.all_activities)
+        pending = [a for a in self.all_activities
+                   if self._resolve_tag(a["Status"], a["Prazo"]) == "pendente"]  # Sorted: [0] is next
+        if pending:
+            headline = (f"{len(pending)} pendente{'s' if len(pending) != 1 else ''} · "
+                        f"a próxima vence {time_left(pending[0]['Prazo'], datetime.now())}")
+        elif n:
+            headline = "Nada pendente"
+        else:
+            headline = "Nenhuma atividade com prazo"
+
+        if failed:
+            detail = "A busca parou antes do fim. Mostrando o que foi encontrado; entre de novo para tentar outra vez."
+        else:
+            detail = (f"{n} atividade{'s' if n != 1 else ''} em {self._subject_total} "
+                      f"disciplina{'s' if self._subject_total != 1 else ''} · "
+                      f"atualizado às {datetime.now():%H:%M}")
 
         if self.main_title:
-            if failed:
-                self.main_title.config(text="⚠  Varredura interrompida — resultados parciais",
-                                       fg=T["warning"])
-            else:
-                self.main_title.config(text="✅  Varredura concluída!", fg=T["success"])
+            self.main_title.config(text=headline)
         if self.description:
-            n = len(self.all_activities)
-            self.description.config(
-                text=f"{n} atividade{'s' if n != 1 else ''} encontrada{'s' if n != 1 else ''}."
-            )
+            self.description.config(text=detail, fg=T["danger"] if failed else T["text_dim"])
         if self.progress_bar:
-            self.progress_bar.config(value=self.progress_bar["maximum"])
-        if self._prog_label:
-            self._prog_label.config(text="Varredura finalizada.")
-        if self._export_btn:
+            self.progress_bar.stop()
+            self.progress_bar.pack_forget()
+        if self._export_btn and n:
             self._export_btn.config(state=tk.NORMAL)
-        self._update_counter()
-        logger.info("Varredura concluída. %d atividades.", len(self.all_activities))
+        logger.info("Varredura concluída. %d atividades.", n)
 
     # ── Notes & credentials ───────────────────────────────────────────────────
     def get_notes_file_path(self) -> Path:
@@ -859,9 +825,9 @@ class App(tk.Tk):
         try:
             with open(self.get_notes_file_path(), "w", encoding="utf-8") as f:
                 f.write(self.notes_text.get("1.0", tk.END).strip())
-            messagebox.showinfo("Anotações", "Anotações salvas com sucesso.")
+            self._notes_hint.config(text=f"✓  Salvo às {datetime.now():%H:%M}", fg=T["text_dim"])
         except Exception as e:
-            messagebox.showerror("Erro", f"Erro ao salvar anotações: {e}")
+            self._notes_hint.config(text=f"Não foi possível salvar: {e}", fg=T["danger"])
 
     def load_notes(self):
         """Populate the notes Text widget from the user's saved notes file."""
@@ -870,13 +836,14 @@ class App(tk.Tk):
             if notes_file.exists():
                 with open(notes_file, "r", encoding="utf-8") as f:
                     self.notes_text.insert("1.0", f.read())
+                self.notes_text.edit_reset()  # Undo starts after the loaded text
         except Exception as e:
             logger.error("Erro ao carregar anotações: %s", e)
 
     def load_credentials(self):
         """
         Populate the login form with saved credentials, if available.
-        Also renders the "clear credentials" button when a saved file is found.
+        Also renders the "forget saved login" button when an entry is found.
         """
         # One-time cleanup: v2 kept the Fernet key next to the encrypted password in Documents.
         for name in ("credentials.txt", "key.key"):
@@ -893,11 +860,8 @@ class App(tk.Tk):
                 self.user_entry.insert(0, user)
                 self.pass_entry.insert(0, pwd)
                 self.save_credentials_var.set(True)
-                self.clear_btn = _styled_button(
-                    self.cred_frame, "Limpar credenciais",
-                    self.clear_credentials, primary=False,
-                )
-                self.clear_btn.pack(fill=tk.X)
+                self.clear_btn = _link(self.cred_frame, "Esquecer login salvo", self.clear_credentials)
+                self.clear_btn.pack(pady=("6p", 0))
             else:
                 logger.info("No saved credentials found.")
         except Exception:
@@ -916,122 +880,58 @@ class App(tk.Tk):
             if self.clear_btn:
                 self.clear_btn.destroy()
                 self.clear_btn = None
-            self._set_status("✔  Credenciais removidas.", T["success"])
+            self._set_status("✓  Login salvo apagado deste computador.")
+            self.user_entry.focus_set()
         except Exception as e:
-            messagebox.showerror("Erro", f"Não foi possível apagar as credenciais: {e}")
+            messagebox.showerror("Não foi possível apagar", f"O login salvo não foi apagado: {e}")
 
-    # ── FAQ screens ───────────────────────────────────────────────────────────
+    # ── Help screen ───────────────────────────────────────────────────────────
     def show_faq_screen(self):
-        """Display the Frequently Asked Questions screen."""
-        for widget in self.winfo_children():
-            widget.destroy()
+        """Display how the bot works and the frequently asked questions."""
+        self._new_screen("MoodleBot — Ajuda")
+        wrap = self.winfo_pixels("380p")
 
-        self.title("Ajuda — MoodleBot")
-        self.geometry("460x440")
-        self.resizable(False, False)
-        self.configure(bg=T["bg"])
-        self.after(10, lambda: set_dark_titlebar(self))
+        page = tk.Frame(self, bg=T["bg"])
+        page.pack(fill=tk.BOTH, expand=True, padx="20p", pady=("16p", "18p"))
+        header = tk.Frame(page, bg=T["bg"])
+        header.pack(fill=tk.X, pady=(0, "8p"))
+        _label(header, "Ajuda", "title").pack(side=tk.LEFT)
+        back = _link(header, "← Voltar", self.create_main_ui)  # On top: reachable even on short screens
+        back.pack(side=tk.RIGHT, anchor="n")
+        back.focus_set()
+        self.bind("<Escape>", lambda e: self.create_main_ui())
 
-        tk.Label(self, text="Perguntas Frequentes", font=T["font_title"],
-                 bg=T["bg"], fg=T["accent"]).pack(anchor="w", padx=24, pady=(20, 4))
-        _separator(self, pady=(0, 14))
+        _label(page, "Como funciona", "heading").pack(fill=tk.X, pady=(0, "4p"))
+        steps = [
+            "Entra na sua conta do Moodle UFSC.",
+            "Abre cada disciplina do semestre atual.",
+            "Separa as atividades que têm “Vencimento”.",
+            "Abre cada uma e lê o status de envio.",
+            "Mostra tudo por prazo, pronto para exportar em CSV.",
+        ]
+        for n, step in enumerate(steps, start=1):
+            row = tk.Frame(page, bg=T["bg"])
+            row.pack(fill=tk.X, pady="1p")
+            _label(row, f"{n}", "strong", width=2).pack(side=tk.LEFT, anchor="n")
+            _label(row, step, wraplength=wrap).pack(side=tk.LEFT, fill=tk.X)
 
+        _label(page, "Perguntas frequentes", "heading").pack(fill=tk.X, pady=("10p", "2p"))
         faq_items = [
-            ("Onde são salvas as credenciais?",
-             "Ao marcar 'Salvar credenciais', elas são guardadas no cofre do sistema "
-             "(Gerenciador de Credenciais do Windows), após um login bem-sucedido."),
-            ("O que significa 'Mostrar Tarefas Vencidas'?",
-             "Inclui na varredura atividades cujo prazo já passou."),
-            ("O que 'Mostrar execução' faz?",
-             "Abre o Chrome visível durante a coleta de dados."),
-            ("Como removo minhas credenciais?",
-             "Use o botão 'Limpar credenciais' na tela de login."),
+            ("Onde fica meu login salvo?",
+             "No Gerenciador de Credenciais do Windows, e só depois de um login que deu certo. "
+             "“Esquecer login salvo”, na tela de entrada, apaga."),
+            ("O que faz “Incluir tarefas vencidas”?",
+             "Mostra também as atividades cujo prazo já passou."),
+            ("O que faz “Mostrar o navegador”?",
+             "Abre o Chrome na tela para você acompanhar a busca."),
         ]
         for q, a in faq_items:
-            blk = tk.Frame(self, bg=T["bg2"], padx=16, pady=10)
-            blk.pack(fill=tk.X, padx=24, pady=(0, 8))
-            tk.Label(blk, text=q, font=("Segoe UI", 10, "bold"),
-                     bg=T["bg2"], fg=T["text"]).pack(anchor="w")
-            tk.Label(blk, text=a, font=T["font_subtitle"],
-                     bg=T["bg2"], fg=T["text_dim"], wraplength=380, justify="left").pack(anchor="w")
+            _label(page, q, "strong", wraplength=wrap).pack(fill=tk.X, pady=("4p", 0))
+            _label(page, a, dim=True, wraplength=wrap).pack(fill=tk.X)
 
-        # Footer and navigation buttons must be packed with side=BOTTOM *before*
-        # any top-anchored content to guarantee they remain visible when the
-        # window is at its minimum height.
-        self._build_footer(self)
-        btn_row = tk.Frame(self, bg=T["bg"])
-        btn_row.pack(side=tk.BOTTOM, fill=tk.X, padx=24, pady=(0, 12))
-        _styled_button(btn_row, "← Voltar ao Login", self.create_main_ui, primary=False).pack(side=tk.LEFT)
-        _styled_button(btn_row, "Como funciona?", self.show_bot_info).pack(side=tk.RIGHT)
-
-        tk.Label(self,
-                 text="OBS: A coleta está sujeita a erros e não substitui o uso do Moodle pessoal.",
-                 font=T["font_small"], bg=T["bg"], fg=T["text_dim"], wraplength=400,
-                 ).pack(padx=24, pady=(4, 8), anchor="w")
-
-    def show_bot_info(self):
-        """Display the step-by-step explanation of the bot's scraping process."""
-        for widget in self.winfo_children():
-            widget.destroy()
-
-        self.title("Como funciona — MoodleBot")
-        self.geometry("560x520")
-        self.resizable(False, False)
-        self.configure(bg=T["bg"])
-        self.after(10, lambda: set_dark_titlebar(self))
-
-        tk.Label(self, text="Como o bot funciona", font=T["font_title"],
-                 bg=T["bg"], fg=T["accent"]).pack(anchor="w", padx=24, pady=(20, 4))
-        _separator(self, pady=(0, 14))
-
-        steps = [
-            ("1", "Login",         "Acessa sua conta no Moodle da UFSC."),
-            ("2", "Disciplinas",   "Captura as URLs das matérias do semestre atual."),
-            ("3", "Atividades",    "Percorre cada disciplina coletando os blocos de atividade."),
-            ("4", "Filtro de prazo","Verifica a palavra-chave 'Vencimento' na descrição."),
-            ("5", "Status",        "Acessa cada atividade e lê o status de envio."),
-            ("6", "Resultado",     "Exibe tudo na tabela e permite exportar para CSV."),
-        ]
-        for num, title, desc in steps:
-            row = tk.Frame(self, bg=T["bg"])
-            row.pack(fill=tk.X, padx=24, pady=(0, 6))
-            tk.Label(row, text=num, font=("Segoe UI", 13, "bold"), width=3,
-                     bg=T["accent"], fg="#FFF").pack(side=tk.LEFT, padx=(0, 12), ipady=4)
-            blk = tk.Frame(row, bg=T["bg"])
-            blk.pack(side=tk.LEFT, fill=tk.X, expand=True)
-            tk.Label(blk, text=title, font=("Segoe UI", 10, "bold"),
-                     bg=T["bg"], fg=T["text"]).pack(anchor="w")
-            tk.Label(blk, text=desc, font=T["font_subtitle"],
-                     bg=T["bg"], fg=T["text_dim"], wraplength=430, justify="left").pack(anchor="w")
-
-        tk.Label(self,
-                 text="OBS: A varredura está sujeita a erros e não substitui o uso do Moodle pessoal.",
-                 font=T["font_small"], bg=T["bg"], fg=T["text_dim"], wraplength=480,
-                 ).pack(padx=24, pady=(12, 0), anchor="w")
-
-        # Same bottom-first packing rule as show_faq_screen
-        self._build_footer(self)
-        btn_row = tk.Frame(self, bg=T["bg"])
-        btn_row.pack(side=tk.BOTTOM, fill=tk.X, padx=24, pady=(0, 12))
-        _styled_button(btn_row, "← Voltar ao FAQ", self.show_faq_screen, primary=False).pack(side=tk.LEFT)
-
-    # ── Shared footer ─────────────────────────────────────────────────────────
-    @staticmethod
-    def _build_footer(parent):
-        """
-        Append a copyright footer label anchored to the bottom of *parent*.
-        Must be called before packing any ``side=tk.TOP`` content that
-        should appear above it.
-
-        Args:
-            parent: The widget that will host the footer.
-        """
-        tk.Label(
-            parent,
-            text=f"© {datetime.today().year} JpeBecker — Todos os direitos reservados.",
-            font=T["font_small"], bg=T["bg2"], fg=T["text_dim"],
-            anchor="center", pady=6,
-        ).pack(side=tk.BOTTOM, fill=tk.X)
+        _label(page, "Os resultados podem conter erros e não substituem o Moodle.\n"
+                     f"© {datetime.today().year} JpeBecker — Todos os direitos reservados.",
+               "caption", dim=True, wraplength=wrap).pack(fill=tk.X, pady=("10p", 0))
 
 
 # ─────────────────────────────────────────────────────────────────────────────

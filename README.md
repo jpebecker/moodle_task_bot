@@ -23,18 +23,21 @@ MoodleBot signs in to [presencial.moodle.ufsc.br](https://presencial.moodle.ufsc
 | 🗂️ **Discovery** | Finds every course of the current semester on its own. |
 | ⏰ **Deadlines** | Reads the `Vencimento:` date and time of each activity. You can show upcoming work only, or include overdue work. |
 | ✅ **Status** | Opens each activity and reads its submission status. |
-| 🎨 **Results** | A live table sorted by deadline and colour-coded by urgency. |
+| 🎯 **Results** | A live table sorted by deadline, headed by what matters: *“2 pendentes · a próxima vence em 4 h”*. Every row shows its time left (*em 5 h*, *há 1 dia*). |
 | 📤 **Export** | Saves the full table as a UTF-8 CSV file that opens correctly in Excel. |
 | 📝 **Notes** | A personal notes tab for each user, saved on your computer. |
-| 🌙 **Dark UI** | A dark theme in Moodle orange, with a dark title bar on Windows 10 (build 19041 or later) and Windows 11. |
+| 🌗 **Native look** | Follows the Windows light/dark setting, uses Segoe UI Variable on Windows 11, stays sharp at any display scaling, and works with the keyboard alone (Enter, Tab, Esc, Ctrl+S). |
 
 ### Results legend
 
-| Colour | Meaning |
+Every status has a symbol and a word, so colour is never the only cue. Red always means *look at this*.
+
+| Status | Meaning |
 |---|---|
-| 🟢 Green | Submitted |
-| 🟡 Amber | Not submitted yet, and the deadline has not passed |
-| 🔴 Red | Overdue, submitted late, or the status could not be read |
+| ○ Pendente | Not submitted yet, and the deadline has not passed |
+| ✓ Enviada (grey) | Submitted, including late submissions |
+| ✕ Atrasada (red) | Not submitted, and the deadline has passed |
+| ? Sem status (red) | The status could not be read; check the activity on Moodle |
 
 ---
 
@@ -94,7 +97,7 @@ moodle_task_bot/
 ├── main.py             # Entry point
 ├── app_interface.py    # Tkinter UI, flow control, credentials, CSV export
 ├── web_functions.py    # Selenium: login, courses, activities, status, date parsing
-├── test_moodlebot.py   # Unit tests: date parsing and row colours
+├── test_moodlebot.py   # Unit tests: date parsing, row status, deadline formatting
 ├── build.py            # PyInstaller packaging
 ├── requirements.txt
 └── assets/             # Application icon
@@ -104,8 +107,8 @@ moodle_task_bot/
 
 ## 🔒 Credentials & privacy
 
-- If you tick **Salvar credenciais**, your login is stored in the **Windows Credential Manager** (through [`keyring`](https://pypi.org/project/keyring/)), protected by your Windows account. It is saved only after Moodle accepts it, so a typo never replaces a working login.
-- To remove it, click **Limpar credenciais** on the login screen, or delete the `MoodleBot` entry in Credential Manager.
+- If you tick **Lembrar meu login**, your login is stored in the **Windows Credential Manager** (through [`keyring`](https://pypi.org/project/keyring/)), protected by your Windows account. It is saved only after Moodle accepts it, so a typo never replaces a working login.
+- To remove it, click **Esquecer login salvo** on the login screen, or delete the `MoodleBot` entry in Credential Manager.
 - Older versions kept an encrypted password and its key in `Documents\Moodle_Credentials`. The new version deletes those files on first launch, so you need to enter your password once more.
 - Notes are plain text files in `Documents\Moodle_notes\<user>_notes.txt`.
 - Nothing is sent anywhere except to UFSC's Moodle.
@@ -116,7 +119,7 @@ moodle_task_bot/
 
 - The scraper depends on Moodle UFSC's current HTML. If the site's layout changes, the CSS selectors in `web_functions.py` may need updates.
 - Only activities with a `Vencimento:` line in their description are collected.
-- Activities that are not assignments have no submission table, so their status shows as an error (red).
+- Activities that are not assignments have no submission table, so they show as *Sem status*.
 - The results are a convenience, not a replacement for checking Moodle yourself.
 
 ---
