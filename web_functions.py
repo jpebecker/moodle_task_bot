@@ -33,12 +33,12 @@ def parse_date_text(text: str) -> datetime | None:
     }
 
     matches = re.findall(
-        r'Vencimento:\s*([a-zçãé\-]+),\s*(\d{1,2})\s*([a-zç]+)\.\s*(\d{4}),\s*(\d{2}:\d{2})',
+        r'Vencimento:\s*[^,]+,\s*(\d{1,2})\s*([a-zç]+)\.\s*(\d{4}),\s*(\d{2}:\d{2})',
         text,
         re.IGNORECASE,
     )
 
-    for _, dia, mes_abrev, ano, hora in matches:
+    for dia, mes_abrev, ano, hora in matches:
         mes_num = meses.get(mes_abrev.lower()[:3])
         if mes_num:
             data_str = f"{dia.zfill(2)}/{mes_num:02}/{ano} {hora}"
@@ -126,8 +126,8 @@ def get_activities(active_browser, subject_url: str) -> list | None:
         A list of Selenium WebElements with class ``activity-item``, or
         ``None`` if navigation or element discovery fails.
     """
-    active_browser.get(subject_url)
     try:
+        active_browser.get(subject_url)
         WebDriverWait(active_browser, 10).until(
             ExpC.element_to_be_clickable((By.ID, "collapsesections"))
         )
@@ -148,8 +148,8 @@ def get_activities_status(active_browser, activity_url: str) -> str:
     """
     Navigate to an individual activity page and read the submission status.
 
-    Uses direct ``get()`` / restore navigation instead of opening a new
-    browser tab, which avoids window-handle switching errors.
+    Uses direct ``get()`` navigation instead of opening a new browser tab,
+    which avoids window-handle switching errors.
 
     Args:
         active_browser: Active :class:`selenium.webdriver.Chrome` instance.
@@ -159,7 +159,6 @@ def get_activities_status(active_browser, activity_url: str) -> str:
         The submission status string extracted from the status table, or
         ``"Erro ao obter status"`` if the page structure is not as expected.
     """
-    previous_url = active_browser.current_url
     try:
         active_browser.get(activity_url)
         WebDriverWait(active_browser, 15).until(
@@ -167,14 +166,10 @@ def get_activities_status(active_browser, activity_url: str) -> str:
         )
         table = active_browser.find_element(By.CSS_SELECTOR, "div.submissionstatustable table")
         first_td = table.find_element(By.CSS_SELECTOR, "tbody > tr:first-child td")
-        status = first_td.text.strip()
+        return first_td.text.strip()
     except Exception as exc:
         logger.warning("Could not retrieve status for '%s': %s", activity_url, exc)
-        status = "Erro ao obter status"
-    finally:
-        active_browser.get(previous_url)  # Restore the subject page
-
-    return status
+        return "Erro ao obter status"
 
 
 def login_moodle(active_browser, user: str, secret: str) -> dict:
@@ -205,9 +200,8 @@ def login_moodle(active_browser, user: str, secret: str) -> dict:
     active_browser.find_element(By.ID, "username").send_keys(user)
     active_browser.find_element(By.ID, "password").send_keys(secret)
     active_browser.find_element(By.NAME, "submit").click()
-    WebDriverWait(active_browser, 5).until(lambda b: True)
 
-    if "my" in active_browser.current_url:
+    if "/my" in active_browser.current_url:
         logger.info("Login successful.")
         return {"status": "success", "data": get_subjects(active_browser)}
 

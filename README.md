@@ -1,150 +1,129 @@
+<div align="center">
+
 # 📚 MoodleBot
 
-> Automated collection of assignment deadlines and submission statuses from UFSC's Moodle platform, built with Python and Selenium.
+**Every assignment deadline from UFSC's Moodle, in one sorted table.**
 
-Designed to eliminate the need to manually browse each course page to track pending work — MoodleBot logs in, scans every subject in the current semester, and presents all upcoming deadlines in a single sorted table.
+![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)
+![Platform](https://img.shields.io/badge/platform-Windows-0078D6?logo=windows&logoColor=white)
+![Selenium](https://img.shields.io/badge/selenium-4.6%2B-43B02A?logo=selenium&logoColor=white)
+![License](https://img.shields.io/badge/license-All%20rights%20reserved-F47B20)
 
----
+</div>
 
-## Features
-
-- Automated login on [presencial.moodle.ufsc.br](https://presencial.moodle.ufsc.br)
-- Automatic discovery of enrolled subjects for the current semester
-- Extraction of activities containing a due date (`Vencimento:` keyword)
-- Date filter — upcoming only, or all activities including overdue ones
-- Detection and selection of multiple curriculum numbers (dual enrolments)
-- Per-activity submission status retrieval
-- Results table sorted by due date with colour-coded urgency
-- CSV export of the full results table
-- Per-user personal notes, persisted locally
-- Credentials saved locally with **Fernet** symmetric encryption
-- Dark UI themed around Moodle's orange brand colour
-- Dark title bar on Windows 10 (build 19041+) and Windows 11 via DWM API
+MoodleBot signs in to [presencial.moodle.ufsc.br](https://presencial.moodle.ufsc.br), visits every course of the current semester, and collects each activity that has a due date, along with your submission status. You no longer have to open every course page to find out what is due.
 
 ---
 
-## Tech Stack
+## ✨ Features
 
-| Library | Role |
+| | |
 |---|---|
-| `selenium` | Chrome browser automation |
-| `webdriver-manager` | Automatic ChromeDriver download and version management |
-| `tkinter` / `ttk` | Desktop GUI |
-| `cryptography.fernet` | Symmetric encryption for saved credentials |
-| `re` | Regex-based due date extraction from activity descriptions |
-| `csv` | Results export |
-| `logging` | Structured runtime logs (DEBUG / INFO / WARNING) |
-| `threading` | Background scraping thread — keeps the UI responsive |
-| `ctypes` | Windows DWM API call for the dark title bar |
-| `pathlib` | Cross-platform file path handling |
+| 🔐 **Sign-in** | Automatic login, including accounts with more than one enrolment (curriculum number). |
+| 🗂️ **Discovery** | Finds every course of the current semester on its own. |
+| ⏰ **Deadlines** | Reads the `Vencimento:` date and time of each activity. You can show upcoming work only, or include overdue work. |
+| ✅ **Status** | Opens each activity and reads its submission status. |
+| 🎯 **Results** | A live table sorted by deadline, headed by what matters: *“2 pendentes · a próxima vence em 4 h”*. Every row shows its time left (*em 5 h*, *há 1 dia*). |
+| 📤 **Export** | Saves the full table as a UTF-8 CSV file that opens correctly in Excel. |
+| 📝 **Notes** | A personal notes tab for each user, saved on your computer. |
+| 🌗 **Native look** | Follows the Windows light/dark setting, uses Segoe UI Variable on Windows 11, stays sharp at any display scaling, and works with the keyboard alone (Enter, Tab, Esc, Ctrl+S). |
+
+### Results legend
+
+Every status has a symbol and a word, so colour is never the only cue. Red always means *look at this*.
+
+| Status | Meaning |
+|---|---|
+| ○ Pendente | Not submitted yet, and the deadline has not passed |
+| ✓ Enviada (grey) | Submitted, including late submissions |
+| ✕ Atrasada (red) | Not submitted, and the deadline has passed |
+| ? Sem status (red) | The status could not be read; check the activity on Moodle |
 
 ---
 
-## Project Structure
+## 🚀 Getting started
 
-```
-MoodleBot/
-├── main.py             # Entry point — instantiates and starts the App
-├── app_interface.py    # GUI layer (Tkinter) and application flow control
-├── web_functions.py    # Web scraping logic (Selenium)
-├── build.py            # PyInstaller packaging script
-└── assets/
-    └── iconeApp.ico    # Application icon
-```
+**You need:** Python 3.10+ and Google Chrome.
 
-### File responsibilities
-
-**`app_interface.py`** — owns the entire visual and control layer. Defines the design token palette, reusable styled widgets, all application screens (login, scraping progress, results table, notes, FAQ), progress bar, CSV export, and thread orchestration.
-
-**`web_functions.py`** — owns all browser automation. Login flow, multi-curriculum handling, subject discovery, activity extraction, submission status retrieval, and due date parsing via regex.
-
-**`build.py`** — produces the distributable `.exe` via PyInstaller with all necessary hidden imports, a portable `os.pathsep` separator in `--add-data`, and a post-build size report.
-
----
-
-## Getting Started
-
-**Prerequisites**
-- Python 3.10+
-- Google Chrome installed
-
-**Install dependencies**
-```bash
-pip install selenium webdriver-manager cryptography pyinstaller
-```
-
-**Run in development**
-```bash
+```powershell
+git clone https://github.com/jpebecker/moodle_task_bot.git
+cd moodle_task_bot
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
 python main.py
 ```
 
-`webdriver-manager` downloads and manages the correct ChromeDriver version automatically — no manual setup required.
+You don't need to set up a driver: Selenium Manager downloads the ChromeDriver that matches your Chrome automatically.
+
+### Run the tests
+
+```powershell
+python -m unittest
+```
 
 ---
 
-## Building the Executable
+## 📦 Build a standalone `.exe`
 
-```bash
+```powershell
+pip install pyinstaller
 python build.py
 ```
 
-The standalone executable is written to `dist/MoodleBot.exe`.
-
-**PyCharm Run Configuration**
-
-| Field | Value |
-|---|---|
-| Script path | `<project_root>/build.py` |
-| Working directory | `<project_root>` ← required |
-| Python interpreter | project venv |
-
-> The working directory **must** point to the project root. PyInstaller resolves
-> `main.py` and `assets/` relative to it; an incorrect path will cause the build to fail.
-
-After building, always test the `.exe` from outside the project folder to confirm all assets are correctly bundled.
+The executable is written to `dist/MoodleBot.exe`. Run `build.py` from the project root, because PyInstaller looks for `main.py` and `assets/` relative to the working directory. After a build, start the `.exe` from outside the project folder to confirm that the assets were bundled.
 
 ---
 
-## Credentials & Privacy
+## ⚙️ How it works
 
-Saved credentials are stored at:
-```
-C:\Users\<user>\Documents\Moodle_Credentials\
-├── credentials.txt   # Username + Fernet-encrypted password
-└── key.key           # Encryption key — never share this file
+```mermaid
+flowchart LR
+    A[Login] --> B{More than one<br/>enrolment?}
+    B -- yes --> C[Pick one]
+    B -- no --> D[Courses of the<br/>current semester]
+    C --> D
+    D --> E[Activities with<br/>'Vencimento:']
+    E --> F[Submission status]
+    F --> G[Sorted table + CSV]
 ```
 
-The password is never stored in plain text. To remove saved credentials, use the **"Limpar credenciais"** button on the login screen, or delete the folder manually.
+All browser work runs in one background Chrome session, so the window stays responsive. If something fails during a scan, for example a network drop, the results collected so far stay on screen and Chrome is closed. Chrome is also closed when you close the app.
 
-> Deleting `credentials.txt` without deleting `key.key` (or vice versa) leaves an
-> orphaned file that is harmless but can be cleaned up manually.
+### Project structure
 
----
-
-## Results Table Legend
-
-| Colour | Meaning |
-|---|---|
-| 🟢 Green | Assignment submitted |
-| 🟡 Amber | Assignment pending — due date is in the future |
-| 🔴 Red | Assignment overdue, or status could not be retrieved |
-
----
-
-## Known Limitations
-
-- The scraper depends on the current HTML structure of Moodle UFSC. Changes to the platform layout may require updates to the CSS selectors in `web_functions.py`.
-- The dark title bar feature requires **Windows 10 (build 19041+)** or **Windows 11**. On other platforms the window opens normally with no errors.
-- Results are only as complete as Moodle's own data: activities without a `Vencimento:` field in their description are not collected.
+```
+moodle_task_bot/
+├── main.py             # Entry point
+├── app_interface.py    # Tkinter UI, flow control, credentials, CSV export
+├── web_functions.py    # Selenium: login, courses, activities, status, date parsing
+├── test_moodlebot.py   # Unit tests: date parsing, row status, deadline formatting
+├── build.py            # PyInstaller packaging
+├── requirements.txt
+└── assets/             # Application icon
+```
 
 ---
 
-## Project Goals
+## 🔒 Credentials & privacy
 
-- Streamline the daily review of academic pending work
-- Practice browser automation, web scraping, and desktop GUI development in a real-world project
-- Explore the integration of Selenium, Fernet encryption, Tkinter, and PyInstaller in a single cohesive codebase
+- If you tick **Lembrar meu login**, your login is stored in the **Windows Credential Manager** (through [`keyring`](https://pypi.org/project/keyring/)), protected by your Windows account. It is saved only after Moodle accepts it, so a typo never replaces a working login.
+- To remove it, click **Esquecer login salvo** on the login screen, or delete the `MoodleBot` entry in Credential Manager.
+- Older versions kept an encrypted password and its key in `Documents\Moodle_Credentials`. The new version deletes those files on first launch, so you need to enter your password once more.
+- Notes are plain text files in `Documents\Moodle_notes\<user>_notes.txt`.
+- Nothing is sent anywhere except to UFSC's Moodle.
 
 ---
 
-*© JpeBecker — All rights reserved.*
+## ⚠️ Known limitations
+
+- The scraper depends on Moodle UFSC's current HTML. If the site's layout changes, the CSS selectors in `web_functions.py` may need updates.
+- Only activities with a `Vencimento:` line in their description are collected.
+- Activities that are not assignments have no submission table, so they show as *Sem status*.
+- The results are a convenience, not a replacement for checking Moodle yourself.
+
+---
+
+## 📄 License
+
+© 2025 Becker — All rights reserved. No permission is granted to use, copy, modify or distribute this software without written consent.

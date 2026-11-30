@@ -1,0 +1,2 @@
+selenium>=4.6   # 4.6+ ships Selenium Manager, which downloads ChromeDriver itself
+keyring>=24
