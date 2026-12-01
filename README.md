@@ -2,48 +2,48 @@
 
 # 📚 MoodleBot
 
-**Every assignment deadline from UFSC's Moodle, in one sorted table.**
+**Todos os prazos do Moodle da UFSC em uma tabela só, em ordem.**
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)
-![Platform](https://img.shields.io/badge/platform-Windows-0078D6?logo=windows&logoColor=white)
+![Plataforma](https://img.shields.io/badge/plataforma-Windows-0078D6?logo=windows&logoColor=white)
 ![Selenium](https://img.shields.io/badge/selenium-4.6%2B-43B02A?logo=selenium&logoColor=white)
-![License](https://img.shields.io/badge/license-All%20rights%20reserved-F47B20)
+![Licença](https://img.shields.io/badge/licen%C3%A7a-Todos%20os%20direitos%20reservados-F47B20)
 
 </div>
 
-MoodleBot signs in to [presencial.moodle.ufsc.br](https://presencial.moodle.ufsc.br), visits every course of the current semester, and collects each activity that has a due date, along with your submission status. You no longer have to open every course page to find out what is due.
+O MoodleBot entra em [presencial.moodle.ufsc.br](https://presencial.moodle.ufsc.br), percorre todas as disciplinas do semestre atual e reúne cada atividade com prazo, junto com o seu status de envio. Você não precisa mais abrir disciplina por disciplina para saber o que vence.
 
 ---
 
-## ✨ Features
+## ✨ Funcionalidades
 
 | | |
 |---|---|
-| 🔐 **Sign-in** | Automatic login, including accounts with more than one enrolment (curriculum number). |
-| 🗂️ **Discovery** | Finds every course of the current semester on its own. |
-| ⏰ **Deadlines** | Reads the `Vencimento:` date and time of each activity. You can show upcoming work only, or include overdue work. |
-| ✅ **Status** | Opens each activity and reads its submission status. |
-| 🎯 **Results** | A live table sorted by deadline, headed by what matters: *“2 pendentes · a próxima vence em 4 h”*. Every row shows its time left (*em 5 h*, *há 1 dia*). |
-| 📤 **Export** | Saves the full table as a UTF-8 CSV file that opens correctly in Excel. |
-| 📝 **Notes** | A personal notes tab for each user, saved on your computer. |
-| 🌗 **Native look** | Follows the Windows light/dark setting, uses Segoe UI Variable on Windows 11, stays sharp at any display scaling, and works with the keyboard alone (Enter, Tab, Esc, Ctrl+S). |
+| 🔐 **Login** | Entrada automática, inclusive em contas com mais de um vínculo (matrícula). |
+| 🗂️ **Disciplinas** | Encontra sozinho todas as disciplinas do semestre atual. |
+| ⏰ **Prazos** | Lê a data e a hora de `Vencimento:` de cada atividade. Mostra só o que ainda vai vencer ou inclui também o que já venceu. |
+| ✅ **Status** | Abre cada atividade e lê o status de envio. |
+| 🎯 **Resultado** | Tabela ao vivo, em ordem de prazo, com o que importa no topo: *“2 pendentes · a próxima vence em 4 h”*. Cada linha mostra quanto tempo falta (*em 5 h*, *há 1 dia*). |
+| 📤 **Exportação** | Salva a tabela inteira em CSV UTF-8, que abre certo no Excel. |
+| 📝 **Anotações** | Uma aba de anotações para cada usuário, salva no seu computador. |
+| 🌗 **Visual nativo** | Segue o modo claro/escuro do Windows, usa Segoe UI Variable no Windows 11, fica nítido em qualquer escala de tela e funciona só com o teclado (Enter, Tab, Esc, Ctrl+S). |
 
-### Results legend
+### Legenda
 
-Every status has a symbol and a word, so colour is never the only cue. Red always means *look at this*.
+Cada status tem símbolo e palavra, então a cor nunca é a única pista. Vermelho sempre quer dizer *olhe isto*.
 
-| Status | Meaning |
+| Status | Significado |
 |---|---|
-| ○ Pendente | Not submitted yet, and the deadline has not passed |
-| ✓ Enviada (grey) | Submitted, including late submissions |
-| ✕ Atrasada (red) | Not submitted, and the deadline has passed |
-| ? Sem status (red) | The status could not be read; check the activity on Moodle |
+| ○ Pendente | Ainda não enviada, e o prazo não passou |
+| ✓ Enviada (cinza) | Enviada, inclusive com atraso |
+| ✕ Atrasada (vermelho) | Não enviada, e o prazo já passou |
+| ? Sem status (vermelho) | Não foi possível ler o status; confira a atividade no Moodle |
 
 ---
 
-## 🚀 Getting started
+## 🚀 Como começar
 
-**You need:** Python 3.10+ and Google Chrome.
+**Você precisa de:** Python 3.10+ e Google Chrome.
 
 ```powershell
 git clone https://github.com/jpebecker/moodle_task_bot.git
@@ -54,9 +54,9 @@ pip install -r requirements.txt
 python main.py
 ```
 
-You don't need to set up a driver: Selenium Manager downloads the ChromeDriver that matches your Chrome automatically.
+Não é preciso instalar driver: o Selenium Manager baixa sozinho o ChromeDriver compatível com o seu Chrome.
 
-### Run the tests
+### Rodar os testes
 
 ```powershell
 python -m unittest
@@ -64,66 +64,66 @@ python -m unittest
 
 ---
 
-## 📦 Build a standalone `.exe`
+## 📦 Gerar o `.exe`
 
 ```powershell
 pip install pyinstaller
 python build.py
 ```
 
-The executable is written to `dist/MoodleBot.exe`. Run `build.py` from the project root, because PyInstaller looks for `main.py` and `assets/` relative to the working directory. After a build, start the `.exe` from outside the project folder to confirm that the assets were bundled.
+O executável é gerado em `dist/MoodleBot.exe`. Rode o `build.py` a partir da raiz do projeto, porque o PyInstaller procura `main.py` e `assets/` a partir da pasta atual. Depois de gerar, abra o `.exe` fora da pasta do projeto para confirmar que os arquivos de `assets/` foram incluídos.
 
 ---
 
-## ⚙️ How it works
+## ⚙️ Como funciona
 
 ```mermaid
 flowchart LR
-    A[Login] --> B{More than one<br/>enrolment?}
-    B -- yes --> C[Pick one]
-    B -- no --> D[Courses of the<br/>current semester]
+    A[Login] --> B{Mais de um<br/>vínculo?}
+    B -- sim --> C[Escolhe um]
+    B -- não --> D[Disciplinas do<br/>semestre atual]
     C --> D
-    D --> E[Activities with<br/>'Vencimento:']
-    E --> F[Submission status]
-    F --> G[Sorted table + CSV]
+    D --> E[Atividades com<br/>'Vencimento:']
+    E --> F[Status de envio]
+    F --> G[Tabela em ordem + CSV]
 ```
 
-All browser work runs in one background Chrome session, so the window stays responsive. If something fails during a scan, for example a network drop, the results collected so far stay on screen and Chrome is closed. Chrome is also closed when you close the app.
+Todo o trabalho no navegador acontece em uma única sessão do Chrome em segundo plano, então a janela continua respondendo. Se algo falhar durante a busca, como uma queda de internet, o que já foi encontrado continua na tela e o Chrome é fechado. O Chrome também é fechado quando você fecha o app.
 
-### Project structure
+### Estrutura do projeto
 
 ```
 moodle_task_bot/
-├── main.py             # Entry point
-├── app_interface.py    # Tkinter UI, flow control, credentials, CSV export
-├── web_functions.py    # Selenium: login, courses, activities, status, date parsing
-├── test_moodlebot.py   # Unit tests: date parsing, row status, deadline formatting
-├── build.py            # PyInstaller packaging
+├── main.py             # Ponto de entrada
+├── app_interface.py    # Interface Tkinter, fluxo, credenciais, exportação CSV
+├── web_functions.py    # Selenium: login, disciplinas, atividades, status, leitura de datas
+├── test_moodlebot.py   # Testes: leitura de datas, status das linhas, formato dos prazos
+├── build.py            # Empacotamento com PyInstaller
 ├── requirements.txt
-└── assets/             # Application icon
+└── assets/             # Ícone do app
 ```
 
 ---
 
-## 🔒 Credentials & privacy
+## 🔒 Credenciais e privacidade
 
-- If you tick **Lembrar meu login**, your login is stored in the **Windows Credential Manager** (through [`keyring`](https://pypi.org/project/keyring/)), protected by your Windows account. It is saved only after Moodle accepts it, so a typo never replaces a working login.
-- To remove it, click **Esquecer login salvo** on the login screen, or delete the `MoodleBot` entry in Credential Manager.
-- Older versions kept an encrypted password and its key in `Documents\Moodle_Credentials`. The new version deletes those files on first launch, so you need to enter your password once more.
-- Notes are plain text files in `Documents\Moodle_notes\<user>_notes.txt`.
-- Nothing is sent anywhere except to UFSC's Moodle.
-
----
-
-## ⚠️ Known limitations
-
-- The scraper depends on Moodle UFSC's current HTML. If the site's layout changes, the CSS selectors in `web_functions.py` may need updates.
-- Only activities with a `Vencimento:` line in their description are collected.
-- Activities that are not assignments have no submission table, so they show as *Sem status*.
-- The results are a convenience, not a replacement for checking Moodle yourself.
+- Se você marcar **Lembrar meu login**, ele fica guardado no **Gerenciador de Credenciais do Windows** (via [`keyring`](https://pypi.org/project/keyring/)), protegido pela sua conta do Windows. Ele só é salvo depois que o Moodle aceita, então um erro de digitação nunca substitui um login que funciona.
+- Para apagar, clique em **Esquecer login salvo** na tela de entrada, ou remova a entrada `MoodleBot` no Gerenciador de Credenciais.
+- Versões antigas guardavam a senha criptografada e a chave dela em `Documentos\Moodle_Credentials`. A versão nova apaga esses arquivos ao abrir pela primeira vez, então você vai precisar digitar a senha mais uma vez.
+- As anotações são arquivos de texto em `Documentos\Moodle_notes\<usuário>_notes.txt`.
+- Nada é enviado para lugar nenhum além do Moodle da UFSC.
 
 ---
 
-## 📄 License
+## ⚠️ Limitações conhecidas
 
-© 2025 Becker — All rights reserved. No permission is granted to use, copy, modify or distribute this software without written consent.
+- A coleta depende do HTML atual do Moodle UFSC. Se o layout do site mudar, os seletores CSS em `web_functions.py` podem precisar de ajuste.
+- Só são coletadas atividades com a linha `Vencimento:` na descrição.
+- Atividades que não são tarefas não têm tabela de envio, então aparecem como *Sem status*.
+- O resultado é uma ajuda, não substitui conferir o Moodle você mesmo.
+
+---
+
+## 📄 Licença
+
+© 2025 Becker — Todos os direitos reservados. Não é permitido usar, copiar, modificar ou distribuir este software sem autorização por escrito.
