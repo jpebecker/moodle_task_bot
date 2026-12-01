@@ -1,49 +1,55 @@
 <div align="center">
 
-# 📚 MoodleBot
+# MoodleBot
 
-**Todos os prazos do Moodle da UFSC em uma tabela só, em ordem.**
+**Todos os prazos do Moodle da UFSC em uma única tabela, em ordem cronológica.**
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Plataforma](https://img.shields.io/badge/plataforma-Windows-0078D6?logo=windows&logoColor=white)
 ![Selenium](https://img.shields.io/badge/selenium-4.6%2B-43B02A?logo=selenium&logoColor=white)
-![Licença](https://img.shields.io/badge/licen%C3%A7a-Todos%20os%20direitos%20reservados-F47B20)
+![Licença](https://img.shields.io/badge/licen%C3%A7a-Todos%20os%20direitos%20reservados-555555)
 
 </div>
 
-O MoodleBot entra em [presencial.moodle.ufsc.br](https://presencial.moodle.ufsc.br), percorre todas as disciplinas do semestre atual e reúne cada atividade com prazo, junto com o seu status de envio. Você não precisa mais abrir disciplina por disciplina para saber o que vence.
+O MoodleBot acessa o [presencial.moodle.ufsc.br](https://presencial.moodle.ufsc.br), percorre todas as disciplinas do semestre atual e reúne cada atividade com prazo, junto com o seu status de envio. Não é mais necessário abrir disciplina por disciplina para saber o que está para vencer.
 
----
+## Sumário
 
-## ✨ Funcionalidades
+- [Funcionalidades](#funcionalidades)
+- [Instalação](#instalação)
+- [Gerar o executável](#gerar-o-executável)
+- [Funcionamento](#funcionamento)
+- [Credenciais e privacidade](#credenciais-e-privacidade)
+- [Limitações conhecidas](#limitações-conhecidas)
+- [Licença](#licença)
 
-| | |
+## Funcionalidades
+
+| Recurso | Descrição |
 |---|---|
-| 🔐 **Login** | Entrada automática, inclusive em contas com mais de um vínculo (matrícula). |
-| 🗂️ **Disciplinas** | Encontra sozinho todas as disciplinas do semestre atual. |
-| ⏰ **Prazos** | Lê a data e a hora de `Vencimento:` de cada atividade. Mostra só o que ainda vai vencer ou inclui também o que já venceu. |
-| ✅ **Status** | Abre cada atividade e lê o status de envio. |
-| 🎯 **Resultado** | Tabela ao vivo, em ordem de prazo, com o que importa no topo: *“2 pendentes · a próxima vence em 4 h”*. Cada linha mostra quanto tempo falta (*em 5 h*, *há 1 dia*). |
-| 📤 **Exportação** | Salva a tabela inteira em CSV UTF-8, que abre certo no Excel. |
-| 📝 **Anotações** | Uma aba de anotações para cada usuário, salva no seu computador. |
-| 🌗 **Visual nativo** | Segue o modo claro/escuro do Windows, usa Segoe UI Variable no Windows 11, fica nítido em qualquer escala de tela e funciona só com o teclado (Enter, Tab, Esc, Ctrl+S). |
+| **Login** | Acesso automático, inclusive em contas com mais de um vínculo (matrícula). |
+| **Disciplinas** | Identifica automaticamente todas as disciplinas do semestre atual. |
+| **Prazos** | Lê a data e a hora de `Vencimento:` de cada atividade. Exibe apenas as atividades a vencer ou inclui também as já vencidas. |
+| **Status** | Abre cada atividade e lê o status de envio. |
+| **Resultado** | Tabela atualizada em tempo real, ordenada por prazo, com um resumo no topo (por exemplo, *2 pendentes · a próxima vence em 4 h*). Cada linha indica o tempo restante (*em 5 h*, *há 1 dia*). |
+| **Exportação** | Salva a tabela completa em CSV UTF-8, compatível com o Excel. |
+| **Anotações** | Uma aba de anotações por usuário, armazenada localmente. |
+| **Interface** | Acompanha o modo claro/escuro do Windows, usa Segoe UI Variable no Windows 11, mantém a nitidez em qualquer escala de tela e pode ser operada inteiramente pelo teclado (Enter, Tab, Esc, Ctrl+S). |
 
-### Legenda
+### Legenda de status
 
-Cada status tem símbolo e palavra, então a cor nunca é a única pista. Vermelho sempre quer dizer *olhe isto*.
+Cada status é identificado por um símbolo e um rótulo, de modo que a cor nunca é a única indicação. O vermelho sinaliza itens que exigem atenção.
 
 | Status | Significado |
 |---|---|
-| ○ Pendente | Ainda não enviada, e o prazo não passou |
+| ○ Pendente | Não enviada, com prazo em aberto |
 | ✓ Enviada (cinza) | Enviada, inclusive com atraso |
-| ✕ Atrasada (vermelho) | Não enviada, e o prazo já passou |
+| ✕ Atrasada (vermelho) | Não enviada, com prazo encerrado |
 | ? Sem status (vermelho) | Não foi possível ler o status; confira a atividade no Moodle |
 
----
+## Instalação
 
-## 🚀 Como começar
-
-**Você precisa de:** Python 3.10+ e Google Chrome.
+**Requisitos:** Python 3.10 ou superior e Google Chrome.
 
 ```powershell
 git clone https://github.com/jpebecker/moodle_task_bot.git
@@ -54,41 +60,37 @@ pip install -r requirements.txt
 python main.py
 ```
 
-Não é preciso instalar driver: o Selenium Manager baixa sozinho o ChromeDriver compatível com o seu Chrome.
+Não é necessário instalar o driver manualmente: o Selenium Manager baixa o ChromeDriver compatível com a versão instalada do Chrome.
 
-### Rodar os testes
+### Testes
 
 ```powershell
 python -m unittest
 ```
 
----
-
-## 📦 Gerar o `.exe`
+## Gerar o executável
 
 ```powershell
 pip install pyinstaller
 python build.py
 ```
 
-O executável é gerado em `dist/MoodleBot.exe`. Rode o `build.py` a partir da raiz do projeto, porque o PyInstaller procura `main.py` e `assets/` a partir da pasta atual. Depois de gerar, abra o `.exe` fora da pasta do projeto para confirmar que os arquivos de `assets/` foram incluídos.
+O executável é gerado em `dist/MoodleBot.exe`. Execute o `build.py` a partir da raiz do projeto, pois o PyInstaller localiza `main.py` e `assets/` a partir do diretório atual. Após a geração, abra o `.exe` fora da pasta do projeto para confirmar que os arquivos de `assets/` foram incluídos.
 
----
-
-## ⚙️ Como funciona
+## Funcionamento
 
 ```mermaid
 flowchart LR
     A[Login] --> B{Mais de um<br/>vínculo?}
-    B -- sim --> C[Escolhe um]
+    B -- sim --> C[Seleção do vínculo]
     B -- não --> D[Disciplinas do<br/>semestre atual]
     C --> D
     D --> E[Atividades com<br/>'Vencimento:']
     E --> F[Status de envio]
-    F --> G[Tabela em ordem + CSV]
+    F --> G[Tabela ordenada + CSV]
 ```
 
-Todo o trabalho no navegador acontece em uma única sessão do Chrome em segundo plano, então a janela continua respondendo. Se algo falhar durante a busca, como uma queda de internet, o que já foi encontrado continua na tela e o Chrome é fechado. O Chrome também é fechado quando você fecha o app.
+Toda a navegação ocorre em uma única sessão do Chrome em segundo plano, mantendo a interface responsiva. Se ocorrer uma falha durante a busca, como uma queda de conexão, os resultados já obtidos permanecem na tela e o Chrome é encerrado. O Chrome também é encerrado ao fechar o aplicativo.
 
 ### Estrutura do projeto
 
@@ -100,30 +102,24 @@ moodle_task_bot/
 ├── test_moodlebot.py   # Testes: leitura de datas, status das linhas, formato dos prazos
 ├── build.py            # Empacotamento com PyInstaller
 ├── requirements.txt
-└── assets/             # Ícone do app
+└── assets/             # Ícone do aplicativo
 ```
 
----
+## Credenciais e privacidade
 
-## 🔒 Credenciais e privacidade
-
-- Se você marcar **Lembrar meu login**, ele fica guardado no **Gerenciador de Credenciais do Windows** (via [`keyring`](https://pypi.org/project/keyring/)), protegido pela sua conta do Windows. Ele só é salvo depois que o Moodle aceita, então um erro de digitação nunca substitui um login que funciona.
-- Para apagar, clique em **Esquecer login salvo** na tela de entrada, ou remova a entrada `MoodleBot` no Gerenciador de Credenciais.
-- Versões antigas guardavam a senha criptografada e a chave dela em `Documentos\Moodle_Credentials`. A versão nova apaga esses arquivos ao abrir pela primeira vez, então você vai precisar digitar a senha mais uma vez.
+- Com a opção **Lembrar meu login** marcada, as credenciais são armazenadas no **Gerenciador de Credenciais do Windows** (via [`keyring`](https://pypi.org/project/keyring/)), protegidas pela sua conta do Windows. Elas só são salvas depois que o Moodle confirma o acesso, de modo que um erro de digitação nunca substitui um login válido.
+- Para removê-las, clique em **Esquecer login salvo** na tela de entrada ou exclua a entrada `MoodleBot` no Gerenciador de Credenciais.
+- Versões anteriores armazenavam a senha criptografada e a respectiva chave em `Documentos\Moodle_Credentials`. A versão atual remove esses arquivos na primeira execução, sendo necessário informar a senha novamente.
 - As anotações são arquivos de texto em `Documentos\Moodle_notes\<usuário>_notes.txt`.
-- Nada é enviado para lugar nenhum além do Moodle da UFSC.
+- Nenhum dado é enviado a serviços além do Moodle da UFSC.
 
----
+## Limitações conhecidas
 
-## ⚠️ Limitações conhecidas
+- A coleta depende da estrutura HTML atual do Moodle UFSC. Alterações no layout do site podem exigir ajustes nos seletores CSS de `web_functions.py`.
+- Apenas atividades com a linha `Vencimento:` na descrição são coletadas.
+- Atividades que não são tarefas não possuem tabela de envio e, por isso, aparecem como *Sem status*.
+- Os resultados servem como apoio e não substituem a conferência diretamente no Moodle.
 
-- A coleta depende do HTML atual do Moodle UFSC. Se o layout do site mudar, os seletores CSS em `web_functions.py` podem precisar de ajuste.
-- Só são coletadas atividades com a linha `Vencimento:` na descrição.
-- Atividades que não são tarefas não têm tabela de envio, então aparecem como *Sem status*.
-- O resultado é uma ajuda, não substitui conferir o Moodle você mesmo.
+## Licença
 
----
-
-## 📄 Licença
-
-© 2025 Becker — Todos os direitos reservados. Não é permitido usar, copiar, modificar ou distribuir este software sem autorização por escrito.
+© 2025 Becker. Todos os direitos reservados. É proibido usar, copiar, modificar ou distribuir este software sem autorização prévia por escrito.
